@@ -3,7 +3,8 @@ import type { Facility, Frame, NetworkEdge, RobotRole, Rover, RoverId, WorldSnap
 import { extraFacilitySites } from "./expansion.ts";
 import { LunarModels, networkColor, roverColor } from "./world-models.ts";
 
-export type MapLayer = "surface" | "power" | "heat";
+export type MapLayer = "all" | "power" | "heat" | "surface";
+export type CameraProjection = "perspective" | "orthographic";
 export type Selection = { kind: "facility"; id: string } | { kind: "rover"; id: RoverId };
 export type GraphicsState = {
   backend: "starting" | "webgpu" | "webgl" | "lost" | "error";
@@ -26,9 +27,16 @@ type FacilityVisual = {
   heat: THREE.Group;
   heatFill: THREE.MeshBasicMaterial;
   heatOutline: THREE.MeshBasicMaterial;
+  alertRings: { mesh: THREE.Mesh; material: THREE.MeshBasicMaterial }[];
+  alertPillar: THREE.Mesh;
+  alertPillarMat: THREE.MeshBasicMaterial;
+  alertMotes: THREE.Mesh[];
+  abnormal: boolean;
+  overheated: boolean;
 };
 
 type RoverVisual = {
+  role: RobotRole;
   group: THREE.Group;
   payload: THREE.Mesh;
   workRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
@@ -42,6 +50,14 @@ type RoverVisual = {
   last: THREE.Vector3;
   travelled: number;
   lastMoveAt: number;
+  working: boolean;
+  workTarget: THREE.Vector3 | null;
+  workFx: THREE.Group;
+  sparks: THREE.Mesh[];
+  scanBeam: THREE.Mesh;
+  scanMat: THREE.MeshBasicMaterial;
+  transferRing: THREE.Mesh;
+  transferMat: THREE.MeshBasicMaterial;
 };
 
 type SwarmVisual = {
@@ -55,14 +71,26 @@ type SwarmVisual = {
 type RouteVisual = {
   kind: NetworkEdge["kind"];
   material: THREE.MeshBasicMaterial;
-  bead: THREE.Mesh;
+  beads: THREE.Mesh[];
   path: THREE.CurvePath<THREE.Vector3>;
   active: boolean;
 };
 
+type RecoveryWave = {
+  mesh: THREE.Mesh;
+  material: THREE.MeshBasicMaterial;
+  startedAt: number;
+};
+
 const SELECT_COLOR = "#f4cb8b";
 const ALERT_COLOR = "#ff8b74";
+const RECOVERY_COLOR = "#7ce0b2";
 const WORK_RING_SEGMENTS = 24;
+const BEADS_PER_ROUTE = 3;
+const DEFAULT_PITCH_3D = 0.56;
+const DEFAULT_PITCH_ORTHO = Math.atan(1 / Math.SQRT2);
+const MIN_PITCH = 0.30;
+const MAX_PITCH = 1.24;
 /** Seed for the decorative facilities that double the live campus build-out. */
 const EXPANSION_SEED = 2026;
 const HOP_HEIGHT = 0.42;
@@ -81,13 +109,19 @@ function backendError(error: unknown): string {
 export class WorldScene {
   private renderer = new THREE.WebGPURenderer({ antialias: true, powerPreference: "high-performance" });
   private scene = new THREE.Scene();
-  private camera = new THREE.OrthographicCamera(-18, 18, 18, -18, 0.1, 350);
+  private orthoCamera = new THREE.OrthographicCamera(-18, 18, 18, -18, 0.1, 350);
+  private perspectiveCamera = new THREE.PerspectiveCamera(34, 1.6, 0.5, 500);
+  private projectionMode: CameraProjection = "perspective";
   private cameraCenter = new THREE.Vector3(15.5, 0.35, 15.5);
   private cameraRight = new THREE.Vector3();
   private cameraUp = new THREE.Vector3();
   private yaw = Math.PI / 4;
   private targetYaw = this.yaw;
+  private pitch = DEFAULT_PITCH_3D;
+  private targetPitch = DEFAULT_PITCH_3D;
+  private autoOrbit = false;
   private zoom = 1;
+  private lastDrawAt = 0;
   private cursor = new THREE.Vector2();
   private projection = new THREE.Vector3();
   private raycaster = new THREE.Raycaster();
@@ -97,10 +131,12 @@ export class WorldScene {
   private rovers = new Map<RoverId, RoverVisual>();
   private swarm: SwarmVisual | null = null;
   private routes = new Map<string, RouteVisual>();
+  private recoveryWave: RecoveryWave | null = null;
+  private lastIncidentStatus: string | null = null;
   private pickable: THREE.Object3D[] = [];
   private selectionTile: THREE.Group | null = null;
   private selection: Selection | null = null;
-  private layer: MapLayer = "surface";
+  private layer: MapLayer = "all";
   private graphics = startingGraphics;
   private previousFrameAt = 0;
   private frame: Frame | null = null;
@@ -113,11 +149,15 @@ export class WorldScene {
   private height = 0;
   private sampleStart = 0;
   private sampleFrames = 0;
-  private pointer: { id: number; x: number; y: number; moved: boolean } | null = null;
+  private pointer: { id: number; x: number; y: number; moved: boolean; mode: "pan" | "orbit" } | null = null;
   private touches = new Map<number, { x: number; y: number }>();
   private reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   private terrain: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>[] = [];
   private pinLocations: { left: number; right: number; top: number; bottom: number }[] = [];
+
+  private get activeCamera(): THREE.Camera {
+    return this.projectionMode === "perspective" ? this.perspectiveCamera : this.orthoCamera;
+  }
 
   constructor(
     private host: HTMLElement,
@@ -232,10 +272,30 @@ export class WorldScene {
     this.updateRoutes();
   }
 
+  setProjection(mode: CameraProjection) {
+    if (this.projectionMode === mode) return;
+    this.projectionMode = mode;
+    this.targetPitch = mode === "perspective" ? DEFAULT_PITCH_3D : DEFAULT_PITCH_ORTHO;
+    if (this.reducedMotion) this.pitch = this.targetPitch;
+    this.updateCamera();
+  }
+
+  setAutoOrbit(enabled: boolean) {
+    this.autoOrbit = enabled;
+  }
+
   update(frame: Frame) {
     const time = performance.now();
-    if (frame.world.simulationId !== this.frame?.world.simulationId) this.createWorld(frame.world, time);
+    if (frame.world.simulationId !== this.frame?.world.simulationId) {
+      this.lastIncidentStatus = null;
+      this.createWorld(frame.world, time);
+    }
     const duration = THREE.MathUtils.clamp(time - this.previousFrameAt, 85, 330);
+    const incident = frame.world.incident;
+    if (incident?.status === "recovered" && this.lastIncidentStatus && this.lastIncidentStatus !== "recovered") {
+      this.triggerRecoveryWave(incident.targetId, time);
+    }
+    this.lastIncidentStatus = incident?.status ?? null;
     this.frame = frame;
     this.previousFrameAt = time;
 
@@ -263,8 +323,15 @@ export class WorldScene {
     }
     const heatDisk = assets.rememberGeometry(new THREE.CircleGeometry(1, 24));
     const heatRing = assets.rememberGeometry(new THREE.RingGeometry(0.94, 1, 25));
+    const alertRingGeometry = assets.rememberGeometry(new THREE.RingGeometry(0.84, 1, 28));
+    const alertPillarGeometry = assets.rememberGeometry(new THREE.CylinderGeometry(0.28, 0.44, 3.6, 16, 1, true));
+    const moteGeometry = assets.rememberGeometry(new THREE.BoxGeometry(0.09, 0.09, 0.09));
+    const sparkGeometry = assets.rememberGeometry(new THREE.BoxGeometry(0.065, 0.065, 0.065));
+    const scanBeamGeometry = assets.rememberGeometry(new THREE.ConeGeometry(0.58, 1.45, 16, 1, true));
     const beaconGeometry = assets.rememberGeometry(new THREE.OctahedronGeometry(0.18));
     const beaconMaterial = assets.basic(ALERT_COLOR);
+    const alertMoteMaterial = assets.basic("#ff9f72", 0.82);
+    const sparkMaterial = assets.basic("#ffe79a", 0.92);
 
     for (const facility of world.facilities) {
       const group = assets.facility(facility.kind);
@@ -275,6 +342,30 @@ export class WorldScene {
       const beacon = new THREE.Mesh(beaconGeometry, beaconMaterial);
       beacon.position.set(facility.x, 1.38, facility.z);
       this.worldGroup.add(beacon);
+
+      const alertRings = [0, 1].map(() => {
+        const material = assets.basic("#ff6b57", 0.65);
+        const mesh = new THREE.Mesh(alertRingGeometry, material);
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.set(facility.x, 0.084, facility.z);
+        mesh.visible = false;
+        this.worldGroup.add(mesh);
+        return { mesh, material };
+      });
+      const alertPillarMat = assets.basic("#ff7b64", 0.16);
+      alertPillarMat.side = THREE.DoubleSide;
+      const alertPillar = new THREE.Mesh(alertPillarGeometry, alertPillarMat);
+      alertPillar.position.set(facility.x, 1.85, facility.z);
+      alertPillar.visible = false;
+      this.worldGroup.add(alertPillar);
+
+      const alertMotes = Array.from({ length: 6 }, () => {
+        const mote = new THREE.Mesh(moteGeometry, alertMoteMaterial);
+        mote.position.set(facility.x, 0.7, facility.z);
+        mote.visible = false;
+        this.worldGroup.add(mote);
+        return mote;
+      });
 
       const heat = new THREE.Group();
       const heatFill = assets.basic("#ff9871", 0.22);
@@ -289,7 +380,11 @@ export class WorldScene {
         heat.add(disk, outline);
         this.worldGroup.add(heat);
       }
-      this.facilities.set(facility.id, { group, beacon, heat, heatFill, heatOutline });
+      this.facilities.set(facility.id, {
+        group, beacon, heat, heatFill, heatOutline,
+        alertRings, alertPillar, alertPillarMat, alertMotes,
+        abnormal: false, overheated: false,
+      });
     }
 
     const stationDeck = assets.basic("#323940");
@@ -304,6 +399,27 @@ export class WorldScene {
       group.position.set(rover.x, 0, rover.z);
       group.userData.selection = { kind: "rover", id: rover.id } satisfies Selection;
 
+      const workFx = new THREE.Group();
+      workFx.visible = false;
+      const sparks = Array.from({ length: 8 }, () => {
+        const spark = new THREE.Mesh(sparkGeometry, sparkMaterial);
+        spark.visible = false;
+        workFx.add(spark);
+        return spark;
+      });
+      const scanMat = assets.basic("#8cf0c8", 0.22);
+      scanMat.side = THREE.DoubleSide;
+      const scanBeam = new THREE.Mesh(scanBeamGeometry, scanMat);
+      scanBeam.rotation.x = Math.PI / 2;
+      scanBeam.visible = false;
+      workFx.add(scanBeam);
+      const transferMat = assets.basic("#7fd4ff", 0.6);
+      const transferRing = new THREE.Mesh(alertRingGeometry, transferMat);
+      transferRing.rotation.x = -Math.PI / 2;
+      transferRing.visible = false;
+      workFx.add(transferRing);
+      this.worldGroup.add(workFx);
+
       const station = new THREE.Group();
       const base = assets.point(workRing.material, 1);
       base.scale.set(0.98, 0.04, 0.98);
@@ -317,8 +433,10 @@ export class WorldScene {
       this.worldGroup.add(group, station);
       this.pickable.push(group);
       this.rovers.set(rover.id, {
-        group, payload, workRing, station, from: group.position.clone(), to: group.position.clone(), start: time, duration: 1,
+        role: rover.role, group, payload, workRing, station,
+        from: group.position.clone(), to: group.position.clone(), start: time, duration: 1,
         hull, flame, last: group.position.clone(), travelled: 0, lastMoveAt: 0,
+        working: false, workTarget: null, workFx, sparks, scanBeam, scanMat, transferRing, transferMat,
       });
     }
     const bots = Array.from({ length: SWARM_SIZE }, () => {
@@ -353,10 +471,21 @@ export class WorldScene {
         assets.stripe(network, material, 0.084, elbow, destination);
         path.add(new THREE.LineCurve3(elbow, destination));
       }
-      const bead = assets.point(beads[edge.kind], 0.152);
-      network.add(bead);
-      this.routes.set(routeId(edge), { kind: edge.kind, material, bead, path, active: edge.active });
+      const routeBeads = Array.from({ length: BEADS_PER_ROUTE }, () => {
+        const bead = assets.point(beads[edge.kind], 0.165);
+        network.add(bead);
+        return bead;
+      });
+      this.routes.set(routeId(edge), { kind: edge.kind, material, beads: routeBeads, path, active: edge.active });
     }
+
+    const recoveryMat = assets.basic(RECOVERY_COLOR, 0);
+    const recoveryMesh = new THREE.Mesh(alertRingGeometry, recoveryMat);
+    recoveryMesh.rotation.x = -Math.PI / 2;
+    recoveryMesh.position.set(15.5, 0.09, 15.5);
+    recoveryMesh.visible = false;
+    this.worldGroup.add(recoveryMesh);
+    this.recoveryWave = { mesh: recoveryMesh, material: recoveryMat, startedAt: 0 };
 
     const tile = new THREE.Group();
     const selectionMaterial = assets.basic(SELECT_COLOR);
@@ -376,10 +505,22 @@ export class WorldScene {
     this.updateCamera(world.gridSize);
   }
 
+  private triggerRecoveryWave(targetId: string, now: number) {
+    const wave = this.recoveryWave;
+    const site = this.facilities.get(targetId)?.group.position;
+    if (!wave || !site) return;
+    wave.mesh.position.set(site.x, 0.09, site.z);
+    wave.startedAt = now;
+    wave.mesh.visible = true;
+  }
+
   private updateFacility(facility: Facility) {
     const visual = this.facilities.get(facility.id);
     if (!visual) return;
-    visual.beacon.visible = facility.health < 0.98 || /warning|throttled|shutdown|isolated|offline|damaged|suspended|no power/i.test(facility.status);
+    const abnormal = facility.health < 0.98 || /warning|throttled|shutdown|isolated|offline|damaged|suspended|no power/i.test(facility.status);
+    visual.abnormal = abnormal;
+    visual.overheated = facility.kelvin !== null && facility.kelvin >= 340;
+    visual.beacon.visible = abnormal;
     if (facility.kelvin === null) return;
     const intensity = THREE.MathUtils.clamp((facility.kelvin - 285) / 73, 0, 1);
     const color = new THREE.Color("#5fc9e4").lerp(new THREE.Color(ALERT_COLOR), intensity);
@@ -396,12 +537,15 @@ export class WorldScene {
     visual.station.visible = Boolean(rover.station);
     if (rover.station) visual.station.position.set(rover.station.x, 0, rover.station.z);
     visual.payload.visible = rover.cargo > 0;
+    const targetPos = rover.targetId ? this.facilities.get(rover.targetId)?.group.position : undefined;
+    visual.working = rover.state === "working";
+    visual.workTarget = visual.working && targetPos ? targetPos.clone() : null;
     if (rover.id === SWARM_ROLE && this.swarm) {
-      const site = rover.state === "working" && rover.targetId ? this.facilities.get(rover.targetId)?.group.position : undefined;
+      const site = visual.working ? targetPos : undefined;
       this.swarm.site = site ? site.clone() : null;
       if (site) this.swarm.lastSite.copy(site);
     }
-    visual.workRing.visible = rover.state === "working";
+    visual.workRing.visible = visual.working;
     if (visual.workRing.visible) {
       const segments = THREE.MathUtils.clamp(Math.round(rover.progress * WORK_RING_SEGMENTS), 1, WORK_RING_SEGMENTS);
       visual.workRing.geometry.setDrawRange(0, segments * 6);
@@ -416,12 +560,13 @@ export class WorldScene {
   }
 
   private updateRoutes() {
-    for (const visual of this.facilities.values()) visual.heat.visible = this.layer === "heat";
+    const showPower = this.layer === "all" || this.layer === "power";
+    const showCooling = this.layer === "all" || this.layer === "heat";
+    for (const visual of this.facilities.values()) visual.heat.visible = showCooling;
     for (const route of this.routes.values()) {
-      const highlighted = (this.layer === "power" && route.kind === "power") ||
-        (this.layer === "heat" && route.kind === "cooling");
-      route.material.opacity = highlighted ? (route.active ? 0.78 : 0.24) : (route.active ? 0.14 : 0.05);
-      route.bead.visible = highlighted && route.active;
+      const highlighted = (showPower && route.kind === "power") || (showCooling && route.kind === "cooling");
+      route.material.opacity = highlighted ? (route.active ? 0.78 : 0.22) : (route.active ? 0.14 : 0.05);
+      for (const bead of route.beads) bead.visible = highlighted && route.active;
     }
   }
 
@@ -440,23 +585,29 @@ export class WorldScene {
   private updateCamera(size = this.frame?.world.gridSize ?? 32) {
     const aspect = this.width / this.height || 1.6;
     const span = Math.max(size * 0.96, size * 1.62 / aspect) / this.zoom;
-    this.camera.left = -span * aspect / 2;
-    this.camera.right = span * aspect / 2;
-    this.camera.top = span / 2;
-    this.camera.bottom = -span / 2;
-    this.camera.updateProjectionMatrix();
+    this.orthoCamera.left = -span * aspect / 2;
+    this.orthoCamera.right = span * aspect / 2;
+    this.orthoCamera.top = span / 2;
+    this.orthoCamera.bottom = -span / 2;
+    this.orthoCamera.updateProjectionMatrix();
+    this.perspectiveCamera.aspect = aspect;
+    this.perspectiveCamera.updateProjectionMatrix();
     this.orientCamera(size);
   }
 
   private orientCamera(size = this.frame?.world.gridSize ?? 32) {
-    const distance = size * 1.42;
-    this.camera.position.set(
-      this.cameraCenter.x + Math.sin(this.yaw) * Math.SQRT2 * distance,
-      this.cameraCenter.y + distance,
-      this.cameraCenter.z + Math.cos(this.yaw) * Math.SQRT2 * distance,
-    );
-    this.camera.lookAt(this.cameraCenter);
-    this.camera.updateMatrixWorld();
+    const distance = this.projectionMode === "perspective"
+      ? (size * 1.48) / this.zoom
+      : size * 1.42;
+    const horizontal = Math.cos(this.pitch) * distance;
+    const x = this.cameraCenter.x + Math.sin(this.yaw) * horizontal;
+    const y = this.cameraCenter.y + Math.sin(this.pitch) * distance;
+    const z = this.cameraCenter.z + Math.cos(this.yaw) * horizontal;
+    for (const cam of [this.orthoCamera, this.perspectiveCamera]) {
+      cam.position.set(x, y, z);
+      cam.lookAt(this.cameraCenter);
+      cam.updateMatrixWorld();
+    }
   }
 
   /** True when the camera is fully zoomed out, which the World panel uses to hand back to the globe. */
@@ -478,15 +629,24 @@ export class WorldScene {
     this.cameraCenter.set(middle, 0.35, middle);
     this.zoom = 1;
     this.targetYaw = Math.PI / 4;
+    this.targetPitch = this.projectionMode === "perspective" ? DEFAULT_PITCH_3D : DEFAULT_PITCH_ORTHO;
     this.updateCamera();
   }
 
   private pan(dx: number, dy: number) {
-    const unitsPerPixel = (this.camera.top - this.camera.bottom) / (this.height || 1);
-    this.cameraRight.setFromMatrixColumn(this.camera.matrixWorld, 0);
-    this.cameraUp.setFromMatrixColumn(this.camera.matrixWorld, 1);
+    const cam = this.activeCamera;
+    let unitsPerPixel: number;
+    if (this.projectionMode === "perspective") {
+      const dist = this.perspectiveCamera.position.distanceTo(this.cameraCenter);
+      unitsPerPixel = (2 * dist * Math.tan(THREE.MathUtils.degToRad(this.perspectiveCamera.fov / 2))) / (this.height || 1);
+    } else {
+      unitsPerPixel = (this.orthoCamera.top - this.orthoCamera.bottom) / (this.height || 1);
+    }
+    this.cameraRight.setFromMatrixColumn(cam.matrixWorld, 0);
+    this.cameraUp.setFromMatrixColumn(cam.matrixWorld, 1);
     this.cameraUp.y = 0;
-    this.cameraUp.multiplyScalar(3 / 2);
+    if (this.cameraUp.lengthSq() > 1e-6) this.cameraUp.normalize();
+    this.cameraUp.multiplyScalar(1 / Math.max(0.35, Math.sin(this.pitch)));
     this.cameraCenter.addScaledVector(this.cameraRight, -dx * unitsPerPixel);
     this.cameraCenter.addScaledVector(this.cameraUp, dy * unitsPerPixel);
     const size = this.frame?.world.gridSize ?? 32;
@@ -495,11 +655,16 @@ export class WorldScene {
     this.orientCamera();
   }
 
+  private orbitBy(dx: number, dy: number) {
+    this.targetYaw -= dx * 0.007;
+    this.targetPitch = THREE.MathUtils.clamp(this.targetPitch + dy * 0.0055, MIN_PITCH, MAX_PITCH);
+  }
+
   private pick(x: number, y: number) {
     if (!this.drawing || !this.frame) return;
     const bounds = this.host.getBoundingClientRect();
     this.cursor.set((x - bounds.left) / bounds.width * 2 - 1, -(y - bounds.top) / bounds.height * 2 + 1);
-    this.raycaster.setFromCamera(this.cursor, this.camera);
+    this.raycaster.setFromCamera(this.cursor, this.activeCamera);
     const hit = this.raycaster.intersectObjects(this.pickable, true)[0];
     let object: THREE.Object3D | null | undefined = hit?.object;
     while (object && !object.userData.selection) object = object.parent;
@@ -508,17 +673,22 @@ export class WorldScene {
 
   private bindInput() {
     const signal = this.inputs.signal;
+    this.host.addEventListener("contextmenu", (event) => {
+      if (this.drawing) event.preventDefault();
+    }, { signal });
     this.host.addEventListener("wheel", (event) => {
       if (!this.drawing) return;
       event.preventDefault();
       this.zoomBy(Math.exp(THREE.MathUtils.clamp(-event.deltaY * 0.0014, -0.28, 0.28)));
     }, { passive: false, signal });
     this.host.addEventListener("pointerdown", (event) => {
-      if (!this.drawing || event.button !== 0) return;
+      if (!this.drawing) return;
+      if (event.button !== 0 && event.button !== 2) return;
       const { clientX: x, clientY: y, pointerId: id } = event;
       this.host.setPointerCapture(id);
       if (event.pointerType === "touch") this.touches.set(id, { x, y });
-      if (!this.pointer) this.pointer = { id, x, y, moved: false };
+      const mode: "pan" | "orbit" = event.button === 2 || event.shiftKey || event.altKey ? "orbit" : "pan";
+      if (!this.pointer) this.pointer = { id, x, y, moved: false, mode };
     }, { signal });
     this.host.addEventListener("pointermove", (event) => {
       const pointer = this.pointer;
@@ -541,7 +711,8 @@ export class WorldScene {
       if (pointer.id !== id) return;
       if (!pointer.moved && Math.hypot(x - pointer.x, y - pointer.y) < 4) return;
       this.host.classList.add("is-dragging");
-      this.pan(x - pointer.x, y - pointer.y);
+      if (pointer.mode === "orbit") this.orbitBy(x - pointer.x, y - pointer.y);
+      else this.pan(x - pointer.x, y - pointer.y);
       pointer.x = x;
       pointer.y = y;
       pointer.moved = true;
@@ -549,9 +720,9 @@ export class WorldScene {
     const release = (event: PointerEvent) => {
       this.touches.delete(event.pointerId);
       if (this.pointer?.id !== event.pointerId) return;
-      if (!this.pointer.moved && event.type === "pointerup") this.pick(event.clientX, event.clientY);
+      if (!this.pointer.moved && this.pointer.mode === "pan" && event.type === "pointerup") this.pick(event.clientX, event.clientY);
       const remaining = this.touches.entries().next().value;
-      this.pointer = remaining ? { id: remaining[0], ...remaining[1], moved: true } : null;
+      this.pointer = remaining ? { id: remaining[0], ...remaining[1], moved: true, mode: "pan" } : null;
       this.host.classList.remove("is-dragging");
     };
     this.host.addEventListener("pointerup", release, { signal });
@@ -571,9 +742,20 @@ export class WorldScene {
   private draw = (now: number) => {
     if (!this.drawing || !this.active || !this.width || !this.height || document.hidden) return;
     try {
+      const dt = this.lastDrawAt ? Math.min(0.08, (now - this.lastDrawAt) / 1000) : 0;
+      this.lastDrawAt = now;
+      if (this.autoOrbit && !this.pointer && !this.reducedMotion) {
+        this.targetYaw += dt * 0.18;
+        if (this.projectionMode === "perspective") {
+          this.targetPitch = DEFAULT_PITCH_3D + Math.sin(now * 0.00035) * 0.06;
+        }
+      }
       const turn = shortestTurn(this.targetYaw - this.yaw);
-      if (Math.abs(turn) > 0.001) {
-        this.yaw += turn * (this.reducedMotion ? 1 : 0.24);
+      const pitchDelta = this.targetPitch - this.pitch;
+      if (Math.abs(turn) > 0.0005 || Math.abs(pitchDelta) > 0.0005) {
+        const blend = this.reducedMotion ? 1 : 0.22;
+        this.yaw += turn * blend;
+        this.pitch += pitchDelta * blend;
         this.orientCamera();
       }
       for (const rover of this.rovers.values()) {
@@ -583,25 +765,119 @@ export class WorldScene {
       }
       const sinceSnapshot = THREE.MathUtils.clamp((now - this.previousFrameAt) / 1000, 0, 0.4);
       const simTime = this.frame ? this.frame.world.simTime + sinceSnapshot * this.frame.speed : 0;
+      const clock = now / 1000;
       let phase = 0;
       for (const route of this.routes.values()) {
-        if (route.bead.visible) {
-          route.path.getPoint((simTime * 0.56 + phase) % 1, route.bead.position);
-          route.bead.position.y = 0.105;
-          phase += 0.37;
-        }
+        route.beads.forEach((bead, beadIndex) => {
+          if (bead.visible) {
+            const offset = beadIndex / route.beads.length;
+            route.path.getPoint((simTime * 0.48 + clock * 0.12 + phase + offset) % 1, bead.position);
+            bead.position.y = 0.105;
+          }
+        });
+        phase += 0.37;
       }
-      for (const visual of this.facilities.values()) {
-        if (visual.beacon.visible) visual.beacon.rotation.y = this.reducedMotion ? 0 : now / 680;
-      }
+      this.animateEffects(now, clock);
       this.moveSwarm(now, simTime);
       this.updateMarkers();
-      this.renderer.render(this.scene, this.camera);
+      this.renderer.render(this.scene, this.activeCamera);
       if (this.frame) this.measure(now);
     } catch (error) {
       this.fail("error", backendError(error));
     }
   };
+
+  private animateEffects(now: number, clock: number) {
+    for (const visual of this.facilities.values()) {
+      if (visual.beacon.visible) visual.beacon.rotation.y = this.reducedMotion ? 0 : now / 680;
+      const showAlert = visual.abnormal;
+      visual.alertPillar.visible = showAlert;
+      if (showAlert) {
+        const pulse = this.reducedMotion ? 0.16 : 0.11 + 0.11 * (0.5 + 0.5 * Math.sin(clock * 4.2));
+        visual.alertPillarMat.opacity = pulse;
+      }
+      visual.alertRings.forEach((ring, index) => {
+        ring.mesh.visible = showAlert;
+        if (!showAlert) return;
+        const cycle = this.reducedMotion ? 0.45 : (clock * 0.65 + index * 0.5) % 1;
+        const scale = 0.9 + cycle * 2.2;
+        ring.mesh.scale.set(scale, scale, 1);
+        ring.material.opacity = (1 - cycle) * 0.68;
+      });
+      const showMotes = (showAlert || visual.overheated) && !this.reducedMotion;
+      visual.alertMotes.forEach((mote, index) => {
+        mote.visible = showMotes;
+        if (!showMotes) return;
+        const cycle = (clock * 0.85 + index / visual.alertMotes.length) % 1;
+        const angle = index * 1.7 + clock * 1.4;
+        const radius = 0.25 + cycle * 0.45;
+        mote.position.set(
+          visual.group.position.x + Math.cos(angle) * radius,
+          0.65 + cycle * 2.0,
+          visual.group.position.z + Math.sin(angle) * radius,
+        );
+        const s = 1 - cycle * 0.65;
+        mote.scale.setScalar(s);
+      });
+    }
+
+    for (const rover of this.rovers.values()) {
+      const active = rover.working && rover.workTarget !== null;
+      rover.workFx.visible = active;
+      if (!active || !rover.workTarget) continue;
+      const origin = rover.group.position;
+      const target = rover.workTarget;
+      const midX = (origin.x + target.x) * 0.5;
+      const midZ = (origin.z + target.z) * 0.5;
+      const isScanner = rover.role === "INSPECTOR";
+      const isCargo = rover.role === "CARGO";
+      const isSparks = !isScanner && !isCargo;
+
+      rover.scanBeam.visible = isScanner;
+      if (isScanner) {
+        const sweep = this.reducedMotion ? 0 : Math.sin(clock * 5.2) * 0.28;
+        const heading = Math.atan2(target.x - origin.x, target.z - origin.z) + sweep;
+        rover.scanBeam.position.set(midX, 0.52, midZ);
+        rover.scanBeam.rotation.set(Math.PI / 2, 0, -heading);
+        rover.scanMat.opacity = this.reducedMotion ? 0.2 : 0.16 + 0.12 * Math.sin(clock * 8);
+      }
+
+      rover.transferRing.visible = isCargo;
+      if (isCargo) {
+        const cycle = this.reducedMotion ? 0.4 : (clock * 1.1) % 1;
+        rover.transferRing.position.set(origin.x + (target.x - origin.x) * cycle, 0.14 + Math.sin(cycle * Math.PI) * 0.26, origin.z + (target.z - origin.z) * cycle);
+        const s = 0.35 + Math.sin(cycle * Math.PI) * 0.32;
+        rover.transferRing.scale.set(s, s, 1);
+        rover.transferMat.opacity = Math.sin(cycle * Math.PI) * 0.72;
+      }
+
+      rover.sparks.forEach((spark, index) => {
+        spark.visible = isSparks && !this.reducedMotion;
+        if (!spark.visible) return;
+        const cycle = (clock * 2.4 + index / rover.sparks.length) % 1;
+        const angle = index * 2.399 + Math.floor(clock * 3) * 0.7;
+        const spread = cycle * 0.72;
+        spark.position.set(
+          midX + Math.cos(angle) * spread,
+          0.42 + Math.sin(cycle * Math.PI) * 0.65,
+          midZ + Math.sin(angle) * spread,
+        );
+        spark.scale.setScalar(1 - cycle * 0.75);
+      });
+    }
+
+    const wave = this.recoveryWave;
+    if (wave && wave.mesh.visible) {
+      const progress = (now - wave.startedAt) / 1800;
+      if (progress >= 1) {
+        wave.mesh.visible = false;
+      } else {
+        const scale = 0.8 + progress * 6.8;
+        wave.mesh.scale.set(scale, scale, 1);
+        wave.material.opacity = (1 - progress) * 0.8;
+      }
+    }
+  }
 
   /** One leap per cell travelled: height follows the distance covered, so a hopper always lands on cell centres. */
   private hop(rover: RoverVisual, now: number) {
@@ -663,7 +939,7 @@ export class WorldScene {
       element.hidden = true;
       return;
     }
-    this.projection.set(at.x, y, at.z).project(this.camera);
+    this.projection.set(at.x, y, at.z).project(this.activeCamera);
     const { x, y: screenY } = this.projection;
     element.hidden = Math.abs(x) > 0.96 || Math.abs(screenY) > 0.89;
     if (element.hidden) return;
@@ -726,6 +1002,7 @@ export class WorldScene {
     this.assets?.dispose();
     this.worldGroup.clear();
     this.swarm = null;
+    this.recoveryWave = null;
     this.facilities.clear();
     this.rovers.clear();
     this.routes.clear();
