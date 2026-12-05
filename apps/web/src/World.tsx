@@ -9,7 +9,7 @@ import type { GlobeView, ImageryState } from "./moon-globe.ts";
 import { BASES, baseFrame, baseWorld } from "./moon-sites.ts";
 import { Readouts, TraceLog, roleStyle, roverBubble } from "./OperationsPanels.tsx";
 import { WorldScene, startingGraphics } from "./world-scene.ts";
-import type { GraphicsState, MapLayer, Selection } from "./world-scene.ts";
+import type { CameraProjection, GraphicsState, MapLayer, Selection } from "./world-scene.ts";
 
 export { Readouts, TraceLog };
 
@@ -22,9 +22,10 @@ export const graphicsLabel: Record<GraphicsState["backend"], string> = {
 };
 
 const layers: { id: MapLayer; label: string }[] = [
-  { id: "surface", label: "Surface" },
+  { id: "all", label: "Power & Heat" },
   { id: "power", label: "Power" },
   { id: "heat", label: "Heat" },
+  { id: "surface", label: "Surface" },
 ];
 
 export interface WorldProps {
@@ -60,7 +61,9 @@ export function World({
   controls,
   alertBanner,
 }: WorldProps) {
-  const [layer, setLayer] = useState<MapLayer>("surface");
+  const [layer, setLayer] = useState<MapLayer>("all");
+  const [projection, setProjection] = useState<CameraProjection>("perspective");
+  const [autoOrbit, setAutoOrbit] = useState(false);
   const [mode, setMode] = useState<"globe" | "surface">("globe");
   const [base, setBase] = useState(0);
   const [baseSelection, setBaseSelection] = useState<Selection | null>(null);
@@ -79,7 +82,7 @@ export function World({
   const incidentMarker = useRef<HTMLSpanElement>(null);
   const roverMarkers = useRef<Partial<Record<RobotRole, HTMLElement>>>({});
   const shownSelection = base === 0 ? selection : baseSelection;
-  const options = useRef({ active, layer, selection: shownSelection, mode });
+  const options = useRef({ active, layer, projection, autoOrbit, selection: shownSelection, mode });
 
   // Picks on a demo base stay local: Dashboard panels describe the live simulated campus.
   const pick = useCallback((value: Selection | null) => {
@@ -108,12 +111,28 @@ export function World({
   }, [focusSeq, arrive]);
 
   useLayoutEffect(() => {
-    options.current = { active, layer, selection: shownSelection, mode };
+    options.current = { active, layer, projection, autoOrbit, selection: shownSelection, mode };
     scene.current?.setActive(active && mode === "surface");
     scene.current?.setSelection(shownSelection);
     scene.current?.setLayer(layer);
+    scene.current?.setProjection(projection);
+    scene.current?.setAutoOrbit(autoOrbit);
     globe.current?.setActive(active && mode === "globe");
-  }, [active, layer, shownSelection, mode]);
+  }, [active, layer, projection, autoOrbit, shownSelection, mode]);
+
+  useEffect(() => {
+    if (!active || mode !== "surface") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+      if ((event.key === "o" || event.key === "O") && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        setAutoOrbit((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active, mode]);
 
   useEffect(() => {
     const element = viewport.current;
@@ -175,6 +194,8 @@ export function World({
     scene.current = world;
     world.setActive(options.current.active && options.current.mode === "surface");
     world.setLayer(options.current.layer);
+    world.setProjection(options.current.projection);
+    world.setAutoOrbit(options.current.autoOrbit);
     world.setSelection(options.current.selection);
     const unsubscribe = stream.listenToFrames((next) => {
       latest.current = next;
@@ -353,7 +374,11 @@ export function World({
                 {imagery === "failed" ? "Orthographic globe · imagery unavailable" : <>Orthographic globe <i /> NASA/GSFC/ASU LRO WAC</>}
               </span>
             ) : ready && snapshot && (
-              <span className="world-hud-chip technical">Orthographic <i /> 35.3° elevation</span>
+              <span className="world-hud-chip technical">
+                {projection === "perspective"
+                  ? <>3D Perspective <i /> {autoOrbit ? "Auto-orbit" : "Right-drag to orbit"}</>
+                  : <>Orthographic <i /> {autoOrbit ? "Auto-orbit" : "35.3° elevation"}</>}
+              </span>
             )}
 
             <div className="world-hud-chip map-legend world-legend-chip" aria-label="Map legend">
@@ -364,9 +389,9 @@ export function World({
               </> : <>
                 <span><i className="legend-line road" />Road</span>
                 {shownWorld?.rovers.some((rover) => rover.station) && <span><i className="legend-station" />Station</span>}
-                {layer === "power" && <span><i className="legend-line power" />Power</span>}
-                {layer === "heat" && <span><i className="legend-line cooling" />Cooling</span>}
-                {layer === "heat" && <span><i className="legend-line heat" />Heat</span>}
+                {(layer === "all" || layer === "power") && <span><i className="legend-line power" />Power</span>}
+                {(layer === "all" || layer === "heat") && <span><i className="legend-line cooling" />Cooling</span>}
+                {(layer === "all" || layer === "heat") && <span><i className="legend-line heat" />Heat</span>}
                 <span><i className="legend-diamond" />Abnormal</span>
               </>}
             </div>
@@ -391,6 +416,21 @@ export function World({
                 }}>−</button>
               </div>
               <div className="control-stack">
+                <button
+                  type="button"
+                  aria-label="Toggle 360 degree demo orbit"
+                  aria-pressed={autoOrbit}
+                  title="Demo 360° orbit (O)"
+                  onClick={() => setAutoOrbit((prev) => !prev)}
+                >◎</button>
+                <button
+                  type="button"
+                  className="control-text-btn"
+                  aria-label="Toggle 3D perspective and orthographic projection"
+                  aria-pressed={projection === "perspective"}
+                  title={projection === "perspective" ? "Switch to Orthographic" : "Switch to 3D Perspective"}
+                  onClick={() => setProjection((prev) => (prev === "perspective" ? "orthographic" : "perspective"))}
+                >{projection === "perspective" ? "3D" : "2D"}</button>
                 <button type="button" aria-label="Rotate right 90 degrees" title="Rotate right 90°" onClick={() => scene.current?.rotate(1)}>↻</button>
                 <button type="button" aria-label="Show whole map" title="Show whole map" onClick={() => scene.current?.overview()}>
                   <span className="fit-icon" aria-hidden="true" />

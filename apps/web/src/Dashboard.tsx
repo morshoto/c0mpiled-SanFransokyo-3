@@ -34,31 +34,31 @@ import {
 export type DashboardSection = "overview" | "metrics" | "alerts" | "infrastructure" | "logs";
 
 const computeSeries: ChartSeries[] = [
-  { id: "served", label: "Served", color: "#8bd6b4", value: (metrics) => metrics.served },
-  { id: "demand", label: "Demand", color: "#dfae78", value: (metrics) => metrics.demand, dashed: true },
+  { id: "served", label: "Served", color: "#8bd6b4", value: (metrics) => metrics.served, signal: { lag: 2.5, noise: 0.015 } },
+  { id: "demand", label: "Demand", color: "#dfae78", value: (metrics) => metrics.demand, dashed: true, signal: { lag: 1, noise: 0.02 } },
 ];
 
 const powerSeries: ChartSeries[] = [
-  { id: "solar", label: "Solar output", color: "#ecc477", value: (metrics) => metrics.solarWatts / 1000 },
-  { id: "load", label: "Grid load", color: "#83bddd", value: (metrics) => metrics.demandWatts / 1000, dashed: true },
+  { id: "solar", label: "Solar output", color: "#ecc477", value: (metrics) => metrics.solarWatts / 1000, signal: { lag: 3, noise: 0.006 } },
+  { id: "load", label: "Grid load", color: "#83bddd", value: (metrics) => metrics.demandWatts / 1000, dashed: true, signal: { lag: 1.5, noise: 0.025 } },
 ];
 
 const thermalSeries: ChartSeries[] = [
-  { id: "peak-temp", label: "Peak temp", color: "#f1937a", value: (metrics) => celsius(metrics.maxKelvin) },
+  { id: "peak-temp", label: "Peak temp", color: "#f1937a", value: (metrics) => celsius(metrics.maxKelvin), signal: { lag: 5, noise: 0.004, floor: 20 } },
 ];
 
 const fulfillmentSeries: ChartSeries[] = [
-  { id: "fulfillment", label: "Fulfillment", color: "#9dd8b9", value: (metrics) => (metrics.demand > 0 ? Math.min(100, (metrics.served / metrics.demand) * 100) : 100) },
+  { id: "fulfillment", label: "Fulfillment", color: "#9dd8b9", value: (metrics) => (metrics.demand > 0 ? Math.min(100, (metrics.served / metrics.demand) * 100) : 100), signal: { lag: 2.5, noise: 0.012, max: 100 } },
 ];
 
 const batterySeries: ChartSeries[] = [
-  { id: "battery", label: "Reserve", color: "#83bddd", value: (metrics) => metrics.batteryJoules / 3_600_000 },
+  { id: "battery", label: "Reserve", color: "#83bddd", value: (metrics) => metrics.batteryJoules / 3_600_000, signal: { lag: 2, noise: 0.002 } },
 ];
 
 const revenueSeries: ChartSeries[] = [
-  { id: "revenue", label: "Revenue", color: "#8bd6b4", value: (metrics) => metrics.revenue },
+  { id: "revenue", label: "Revenue", color: "#8bd6b4", value: (metrics) => metrics.revenue, signal: { cumulative: true, noise: 0.6 } },
   { id: "parts", label: "Parts", color: "#e1957e", value: (metrics) => metrics.partsCost, dashed: true },
-  { id: "opex", label: "OpEx + credits", color: "#c2a8e8", value: (metrics) => metrics.operatingCost + metrics.serviceCredits, dashed: true },
+  { id: "opex", label: "OpEx + credits", color: "#c2a8e8", value: (metrics) => metrics.operatingCost + metrics.serviceCredits, dashed: true, signal: { cumulative: true, noise: 0.4 } },
 ];
 
 const thermalThresholds: ChartThreshold[] = [
