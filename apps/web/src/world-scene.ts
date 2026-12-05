@@ -1,5 +1,6 @@
 import * as THREE from "three/webgpu";
 import type { Facility, Frame, NetworkEdge, RobotRole, Rover, WorldSnapshot } from "../../../packages/contracts/src/index.ts";
+import { extraFacilitySites } from "./expansion.ts";
 import { LunarModels, networkColor, roverColor } from "./world-models.ts";
 
 export type MapLayer = "surface" | "power" | "heat";
@@ -62,6 +63,8 @@ type RouteVisual = {
 const SELECT_COLOR = "#f4cb8b";
 const ALERT_COLOR = "#ff8b74";
 const WORK_RING_SEGMENTS = 24;
+/** Seed for the decorative facilities that double the live campus build-out. */
+const EXPANSION_SEED = 2026;
 const HOP_HEIGHT = 0.42;
 /** The rover that releases small service bots around the facility it repairs. */
 const SWARM_ROLE: RobotRole = "THERMAL";
@@ -248,7 +251,15 @@ export class WorldScene {
     this.dropWorld();
     const assets = new LunarModels();
     this.assets = assets;
-    assets.ground(this.worldGroup, world.gridSize, world.roads, world.facilities);
+    const stations = world.rovers.flatMap((rover) => (rover.station ? [rover.station] : []));
+    const extras = world.simulationId.includes("-base-") ? [] : extraFacilitySites(world.gridSize, world.roads, world.facilities, stations, EXPANSION_SEED);
+    assets.ground(this.worldGroup, world.gridSize, world.roads, [...world.facilities, ...extras]);
+    for (const site of extras) {
+      const group = assets.facility(site.kind);
+      group.position.set(site.x, 0, site.z);
+      group.traverse((object) => { object.raycast = () => {}; });
+      this.worldGroup.add(group);
+    }
     const heatDisk = assets.rememberGeometry(new THREE.CircleGeometry(1, 24));
     const heatRing = assets.rememberGeometry(new THREE.RingGeometry(0.94, 1, 25));
     const beaconGeometry = assets.rememberGeometry(new THREE.OctahedronGeometry(0.18));
