@@ -27,12 +27,12 @@ function surfaceTexture(size: number, roads: readonly Cell[], facilities: readon
   for (let y = 0; y < canvas.height; y++) {
     for (let x = 0; x < canvas.width; x++) {
       const wave = Math.sin(x * 0.012 + Math.cos(y * 0.023)) * 4 + Math.sin(y * 0.017 + x * 0.011) * 5;
-      const intensity = 64 + wave + (random() - 0.5) * 28;
+      const intensity = 58 + wave + (random() - 0.5) * 24;
       const index = (y * canvas.width + x) * 4;
       pixels.data[index] = intensity;
-      pixels.data[index + 1] = intensity + 2;
-      pixels.data[index + 2] = intensity + 5;
-      pixels.data[index + 3] = 255;
+      pixels.data[index + 1] = intensity + 1;
+      pixels.data[index + 2] = intensity + 3;
+      pixels.data[index + 3] = 92;
     }
   }
   context.putImageData(pixels, 0, 0);
@@ -48,10 +48,10 @@ function surfaceTexture(size: number, roads: readonly Cell[], facilities: readon
     const cy = z * cellPixels;
     const r = radius * cellPixels;
     const crater = context.createRadialGradient(cx + r * 0.17, cy - r * 0.15, 0, cx, cy, r);
-    crater.addColorStop(0, "rgba(5, 7, 11, .47)");
-    crater.addColorStop(0.57, "rgba(10, 12, 15, .52)");
-    crater.addColorStop(0.75, "rgba(117, 117, 120, .22)");
-    crater.addColorStop(0.87, "rgba(141, 140, 135, .33)");
+    crater.addColorStop(0, "rgba(5, 7, 11, .34)");
+    crater.addColorStop(0.57, "rgba(10, 12, 15, .38)");
+    crater.addColorStop(0.75, "rgba(117, 117, 120, .14)");
+    crater.addColorStop(0.87, "rgba(141, 140, 135, .20)");
     crater.addColorStop(1, "rgba(141, 140, 135, 0)");
     context.fillStyle = crater;
     context.fillRect(cx - r, cy - r, r * 2, r * 2);
@@ -61,16 +61,17 @@ function surfaceTexture(size: number, roads: readonly Cell[], facilities: readon
     const r = 0.45 + random() * 1.1;
     const x = random() * canvas.width;
     const y = random() * canvas.height;
-    context.fillStyle = "rgba(9, 11, 13, .31)";
+    context.fillStyle = "rgba(9, 11, 13, .24)";
     context.fillRect(x + 0.4, y + 0.8, r * 1.75, r);
-    context.fillStyle = "rgba(143, 142, 140, .32)";
+    context.fillStyle = "rgba(143, 142, 140, .24)";
     context.fillRect(x, y, r, r * 0.75);
   }
 
-  context.strokeStyle = "rgba(182, 191, 202, .12)";
+  // Subtle campus grid that stays faint in the core and dissolves into the lunar regolith.
+  context.strokeStyle = "rgba(182, 191, 202, .055)";
   context.lineWidth = 1;
   context.beginPath();
-  for (let i = 0; i <= size; i++) {
+  for (let i = 1; i < size; i++) {
     const q = i * cellPixels;
     context.moveTo(q, 0);
     context.lineTo(q, canvas.height);
@@ -78,9 +79,19 @@ function surfaceTexture(size: number, roads: readonly Cell[], facilities: readon
     context.lineTo(canvas.width, q);
   }
   context.stroke();
-  context.strokeStyle = "rgba(192, 177, 153, .52)";
-  context.lineWidth = 4;
-  context.strokeRect(2, 2, canvas.width - 4, canvas.height - 4);
+
+  // Radial alpha feathering eliminates any hard square boundary against the surrounding lunar terrain.
+  const center = canvas.width / 2;
+  const mask = context.createRadialGradient(center, center, center * 0.32, center, center, center * 0.96);
+  mask.addColorStop(0, "rgba(255, 255, 255, 1)");
+  mask.addColorStop(0.58, "rgba(255, 255, 255, 0.82)");
+  mask.addColorStop(0.82, "rgba(255, 255, 255, 0.24)");
+  mask.addColorStop(1, "rgba(255, 255, 255, 0)");
+  context.globalCompositeOperation = "destination-in";
+  context.fillStyle = mask;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.globalCompositeOperation = "source-over";
+
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
@@ -190,11 +201,11 @@ export class LunarModels {
     const middle = (size - 1) / 2;
     const map = surfaceTexture(size, roads, facilities);
     this.textures.add(map);
-    const material = this.rememberMaterial(new THREE.MeshStandardMaterial({ map, roughness: 1 }));
-    const floor = this.place(parent, this.plane, material, [size, size, 1], [middle, 0, middle]);
+    const material = this.rememberMaterial(new THREE.MeshStandardMaterial({
+      map, roughness: 1, transparent: true, depthWrite: false,
+    }));
+    const floor = this.place(parent, this.plane, material, [size, size, 1], [middle, 0.002, middle]);
     floor.rotation.x = -Math.PI / 2;
-    this.box(parent, this.dark, [size, 0.38, size], [middle, -0.2, middle]);
-    this.box(parent, this.tire, [size + 0.08, 0.14, size + 0.08], [middle, -0.46, middle]);
 
     const roadMaterial = this.standard("#555b61");
     const curbMaterial = this.standard("#686969");
