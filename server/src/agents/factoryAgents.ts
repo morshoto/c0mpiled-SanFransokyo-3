@@ -52,7 +52,7 @@ export const StrictStepParamsSchema = z.object({
   min_pct: z.number().nullable(),
   stages_pct: z.array(z.number()).nullable(),
   target_pct: z.number().nullable(),
-  target_base_kw: z.number().nullable().optional(),
+  target_base_kw: z.number().nullable(),
 });
 
 export const StrictRunbookStepSchema = z.object({
