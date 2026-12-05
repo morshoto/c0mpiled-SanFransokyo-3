@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Bootstrap, Frame, StreamTicket } from "../../packages/contracts/src/index.ts";
 
 test("two viewers share a city, deterministic recovery and verified replay", async ({ browser, request }) => {
+  test.setTimeout(185_000);
   const trace: Frame[] = [];
   const otherTrace: Frame[] = [];
   const first = await browser.newPage();
@@ -29,7 +30,7 @@ test("two viewers share a city, deterministic recovery and verified replay", asy
   await expect.poll(async () => {
     const { frame: current }: Bootstrap = await (await request.get("/api/bootstrap")).json();
     return current.replayAvailable ? current.plan?.phase : current.message;
-  }, { timeout: 60_000, intervals: [400, 1000] }).toBe("RECOVERED");
+  }, { timeout: 80_000, intervals: [400, 1000] }).toBe("RECOVERED");
   const archived = await request.get("/api/artifacts");
   expect(archived.ok()).toBeTruthy();
   const { current, recording } = await archived.json();
@@ -57,7 +58,7 @@ test("two viewers share a city, deterministic recovery and verified replay", asy
   await expect.poll(async () => {
     const { frame: current }: Bootstrap = await (await request.get("/api/bootstrap")).json();
     return current.message;
-  }, { timeout: 60_000, intervals: [500, 1000] }).toBe("Replay matched the recorded physical and financial state.");
+  }, { timeout: 80_000, intervals: [500, 1000] }).toBe("Replay matched the recorded physical and financial state.");
 });
 
 test("a stream ticket works once and direct controls require the gateway", async ({ page, request }) => {

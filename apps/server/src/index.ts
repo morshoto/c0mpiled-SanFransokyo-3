@@ -440,15 +440,17 @@ export class OrbitRoom extends DurableObject<Env> {
     }
     if (incident.status === "recovered" && artifact && ["EXECUTING", "VERIFYING", "RECOVERED"].includes(artifact.phase)) {
       if (!Object.values(artifact.steps).every((status) => status === "completed")) return;
+      const stationGrace = this.room.world.roleStations ? STATION_GRACE_TICKS : 0;
       if (artifact.phase !== "RECOVERED") {
         artifact.phase = "RECOVERED";
-        this.room.settledTick = current.tick + 50;
+        this.room.settledTick = current.tick + 50 + stationGrace;
         this.room.message = "Service recovered. Observing the restored supply.";
         this.log("factory", "Recovered", "The engine confirmed safe, stable service for the incident cohort.");
       }
-      if (this.room.settledTick !== null && current.tick >= this.room.settledTick) {
-        const parked = !this.room.world.roleStations || current.rovers.every((rover) => rover.state === "at station");
-        if (parked || current.tick >= this.room.settledTick + STATION_GRACE_TICKS) this.archiveRun();
+      const deadline = this.room.settledTick;
+      if (deadline !== null && current.tick >= deadline - stationGrace) {
+        const parked = !stationGrace || current.rovers.every((rover) => rover.state === "at station");
+        if (parked || current.tick >= deadline) this.archiveRun();
       }
       return;
     }
@@ -855,6 +857,7 @@ export class OrbitRoom extends DurableObject<Env> {
       revenueDeltaUsd: current.metrics.revenue - metrics.revenue,
     };
     this.room.speed = 0;
+    this.room.settledTick = current.tick;
     this.room.message = "Recovery evidence saved. Replay is available.";
     this.recording = {
       simulationId: this.room.id, seed: current.seed, roleStations: this.room.world.roleStations, ticks: current.tick, actions: this.room.actions,

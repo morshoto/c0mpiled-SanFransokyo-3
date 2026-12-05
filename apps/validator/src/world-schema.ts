@@ -68,6 +68,7 @@ const resourceVersions = z.record(id, natural);
 export const worldSchema = z.strictObject({
   simulationId: id,
   seed: natural.max(2147483647),
+  roleStations: z.literal(true).optional(),
   tick: natural.max(1_000_000_000),
   facilities,
   roads: roadCells,
