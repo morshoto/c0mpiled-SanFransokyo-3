@@ -97,6 +97,8 @@ const HOP_HEIGHT = 0.42;
 /** The rover that releases small service bots around the facility it repairs. */
 const SWARM_ROLE: RobotRole = "THERMAL";
 const SWARM_SIZE = 5;
+/** How close (in cells) a service bot may come to the centre of a facility it is not repairing. */
+const BOT_CLEARANCE = 1.35;
 const routeId = (edge: NetworkEdge) => `${edge.kind}:${edge.from}:${edge.to}`;
 const shortestTurn = (radians: number) => Math.atan2(Math.sin(radians), Math.cos(radians));
 
@@ -130,6 +132,8 @@ export class WorldScene {
   private facilities = new Map<string, FacilityVisual>();
   private rovers = new Map<RoverId, RoverVisual>();
   private swarm: SwarmVisual | null = null;
+  /** Facility centres (real and decorative) that service bots keep clear of. */
+  private obstacles: THREE.Vector3[] = [];
   private routes = new Map<string, RouteVisual>();
   private recoveryWave: RecoveryWave | null = null;
   private lastIncidentStatus: string | null = null;
@@ -315,6 +319,7 @@ export class WorldScene {
     const stations = world.rovers.flatMap((rover) => (rover.station ? [rover.station] : []));
     const extras = world.simulationId.includes("-base-") ? [] : extraFacilitySites(world.gridSize, world.roads, world.facilities, stations, EXPANSION_SEED);
     assets.ground(this.worldGroup, world.gridSize, world.roads, [...world.facilities, ...extras]);
+    this.obstacles = [...world.facilities, ...extras].map(({ x, z }) => new THREE.Vector3(x, 0, z));
     for (const site of extras) {
       const group = assets.facility(site.kind);
       group.position.set(site.x, 0, site.z);
@@ -913,8 +918,15 @@ export class WorldScene {
       const spin = this.reducedMotion ? 0 : simTime * 0.45;
       const angle = (index / swarm.bots.length) * Math.PI * 2 + spin;
       const radius = 1.02 + (this.reducedMotion ? 0 : 0.12 * Math.sin(simTime * 1.7 + index * 1.9));
-      const x = site.x + Math.cos(angle) * radius;
-      const z = site.z + Math.sin(angle) * radius;
+      let x = site.x + Math.cos(angle) * radius;
+      let z = site.z + Math.sin(angle) * radius;
+      for (const other of this.obstacles) {
+        if (other.x === site.x && other.z === site.z) continue;
+        const dx = x - other.x, dz = z - other.z, gap = Math.hypot(dx, dz);
+        if (gap >= BOT_CLEARANCE || gap < 1e-6) continue;
+        x = other.x + (dx / gap) * BOT_CLEARANCE;
+        z = other.z + (dz / gap) * BOT_CLEARANCE;
+      }
       bot.position.set(origin.x + (x - origin.x) * reach, 0.03, origin.z + (z - origin.z) * reach);
       bot.rotation.y = -angle;
       bot.scale.setScalar(0.5 + 0.8 * reach);
@@ -1002,6 +1014,7 @@ export class WorldScene {
     this.assets?.dispose();
     this.worldGroup.clear();
     this.swarm = null;
+    this.obstacles = [];
     this.recoveryWave = null;
     this.facilities.clear();
     this.rovers.clear();
