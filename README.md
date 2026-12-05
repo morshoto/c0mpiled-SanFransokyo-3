@@ -36,6 +36,8 @@ To enable `LIVE AI`, provide a dedicated OpenAI project key with Managed Agents 
 
 ## Deployment shape
 
+The [Cloudflare Workers Free handoff guide](docs/cloudflare-free-handoff.md) covers account setup, deployment, secrets, and verification.
+
 The app runs directly on Cloudflare Workers. The intended demo URL contains an unlisted path. Anyone with that link can operate the demo without signing in. The Worker rejects recognized search crawler user agents and sets robots.txt and noindex directives. The web Worker binds to the simulation Worker, whose SQLite Durable Object owns the city and issues one-use read-only stream tickets. The simulation Worker calls the isolated validator through a separate private binding.
 
 Deploy the validator, simulation Worker, then the web Worker. Configure the simulation Worker’s `APP_ORIGIN` to match the web hostname. The two application Workers share the `GATEWAY_SECRET`. Configure a random 32-character hex `DEMO_LINK_TOKEN` on the web Worker and `OPENAI_API_KEY` on the simulation Worker. The review path is `/demo/<token>/`. Build the web module at `dist/cloudflare/web.js`. Keep the validator and simulation Worker behind the service bindings.
