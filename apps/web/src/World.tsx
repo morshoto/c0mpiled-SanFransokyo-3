@@ -200,12 +200,18 @@ function Viewport({ active, frame, stream, graphics, setGraphics, attempt, retry
         <div className="map-markers" aria-hidden="true">
           <span className="map-pin asset-pin" ref={selectedMarker} hidden>{facility?.id ?? (shownSelection?.kind === "rover" ? roleName[shownSelection.id] : "")}</span>
           <span className="map-pin incident-pin" ref={incidentMarker} hidden><b>!</b> {incidentAsset?.id ?? incident?.targetId}</span>
-          {ROBOTS.map((role) => (
-            <span key={role} className="map-pin rover-pin" style={roleStyle(role)} hidden ref={(node) => {
-              if (node) roverMarkers.current[role] = node;
-              else delete roverMarkers.current[role];
-            }}>{role.slice(0, 1)}</span>
-          ))}
+          {ROBOTS.map((role) => {
+            const bubble = workBubble(shownWorld?.rovers.find((rover) => rover.role === role), frame);
+            return (
+              <span key={role} className="map-pin rover-pin" style={roleStyle(role)} data-pin-text={role.slice(0, 1)} hidden ref={(node) => {
+                if (node) roverMarkers.current[role] = node;
+                else delete roverMarkers.current[role];
+              }}>
+                {role.slice(0, 1)}
+                {bubble && <span className="rover-bubble">{bubble}<span className="rover-bubble-dots" /></span>}
+              </span>
+            );
+          })}
         </div>
         <div className={`globe-layer${onGlobe ? "" : " is-hidden"}`} ref={globeLayer} role="region" aria-hidden={!onGlobe}
           aria-label="Moon globe. Drag to rotate, scroll or pinch to zoom, and zoom in on a base to open its surface map.">
@@ -312,14 +318,32 @@ function EquipmentDetail({ asset, frame }: { asset: Facility; frame: Frame }) {
   );
 }
 
-function RoverDetail({ rover, frame }: { rover: Rover; frame: Frame }) {
-  const target = frame.world.facilities.find((asset) => asset.id === rover.targetId);
-  const plan = frame.plan;
-  const step = plan?.plan.steps.find((item) => {
+function roverStep(rover: Rover, frame: Frame | null | undefined) {
+  const plan = frame?.plan;
+  return plan?.plan.steps.find((item) => {
     if (item.role !== rover.role) return false;
     const status = plan.steps[item.id];
     return rover.taskId ? status === "running" && item.targetId === rover.targetId : status === "pending" || status === "blocked";
   });
+}
+
+const workVerb: Record<string, string> = {
+  inspect: "Inspecting", repair: "Fixing", isolate: "Isolating", reroute: "Rerouting", pickup: "Loading parts",
+  deliver: "Unloading", test_power: "Testing power", resume_service: "Restarting",
+};
+
+const roleVerb: Record<RobotRole, string> = { GRID: "Isolating", THERMAL: "Fixing", CARGO: "Loading parts", INSPECTOR: "Inspecting" };
+
+function workBubble(rover: Rover | undefined, frame: Frame | null | undefined) {
+  if (rover?.state !== "working") return null;
+  const op = roverStep(rover, frame)?.op;
+  return (op && workVerb[op]) || roleVerb[rover.role];
+}
+
+function RoverDetail({ rover, frame }: { rover: Rover; frame: Frame }) {
+  const target = frame.world.facilities.find((asset) => asset.id === rover.targetId);
+  const plan = frame.plan;
+  const step = roverStep(rover, frame);
   const waiting = step?.dependsOn.filter((id) => plan?.steps[id] !== "completed");
   const working = rover.state === "working";
   const returning = rover.state === "returning to station";

@@ -580,10 +580,11 @@ export class WorldScene {
     if (element.hidden) return;
     const screenX = (x + 1) * this.width / 2;
     const baseline = (-screenY + 1) * this.height / 2;
-    const halfWidth = (14 + (element.textContent?.length ?? 0) * 7) / 2;
+    const bubble = element.querySelector<HTMLElement>(".rover-bubble")?.textContent;
+    const halfWidth = Math.max(14 + ((element.dataset.pinText ?? element.textContent)?.length ?? 0) * 7, bubble ? 30 + bubble.length * 6.5 : 0) / 2;
     const left = screenX - halfWidth;
     const right = screenX + halfWidth;
-    const labelHeight = 22;
+    const labelHeight = bubble ? 48 : 22;
     let bottom = baseline - 5;
     for (let pass = 0; pass < this.pinLocations.length; pass++) {
       const obstruction = this.pinLocations.find((pin) => left < pin.right && right > pin.left && bottom > pin.top && bottom - labelHeight < pin.bottom);
