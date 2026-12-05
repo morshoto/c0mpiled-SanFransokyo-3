@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { TICK_SECONDS } from "../../../packages/contracts/src/index.ts";
 import type { Frame } from "../../../packages/contracts/src/index.ts";
 import { available, celsius, elapsed, integer, kw, kwh, one, pct, recoveryTick, shortUsd, temperature, titleCase, usd } from "./format.ts";
-import { Readouts } from "./World.tsx";
+import { Readouts, RecoveryOperationsCard, RoverFleetCard, AssetInspectorPanel, TraceLog } from "./OperationsPanels.tsx";
+import type { Selection } from "./world-scene.ts";
 import {
   BATTERY_LOW_KWH,
   BATTERY_MAX_KWH,
@@ -30,7 +31,7 @@ import {
   SloAndGaugesStrip,
 } from "./dashboard/MonitoringWidgets.tsx";
 
-type DashboardSection = "overview" | "metrics" | "alerts" | "infrastructure" | "logs";
+export type DashboardSection = "overview" | "metrics" | "alerts" | "infrastructure" | "logs";
 
 const computeSeries: ChartSeries[] = [
   { id: "served", label: "Served", color: "#8bd6b4", value: (metrics) => metrics.served },
@@ -183,15 +184,24 @@ export function AiReadouts({ frame }: { frame: Frame }) {
 export function Dashboard({
   frame,
   active,
+  section,
+  setSection,
+  selection,
+  select,
+  locateInWorld,
   showDiagnostics,
   openFactory,
 }: {
   frame: Frame | null;
   active: boolean;
+  section: DashboardSection;
+  setSection: (section: DashboardSection) => void;
+  selection: Selection | null;
+  select: (value: Selection | null) => void;
+  locateInWorld: (value: Selection) => void;
   showDiagnostics: () => void;
   openFactory: () => void;
 }) {
-  const [section, setSection] = useState<DashboardSection>("overview");
   const [windowSec, setWindowSec] = useState<TimeWindow>("all");
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [pinnedTime, setPinnedTime] = useState<number | null>(null);
@@ -405,6 +415,22 @@ export function Dashboard({
           </SectionGroup>
 
           <SectionGroup
+            title="Field operations"
+            subtitle="Active recovery, autonomous crew, and runbook access"
+            action={<button type="button" className="text-button" onClick={() => setSection("infrastructure")}>Inspect assets →</button>}
+          >
+            <div className="cm-two-col">
+              <RecoveryOperationsCard frame={frame} openFactory={openFactory} locateInWorld={locateInWorld} />
+              <RoverFleetCard
+                frame={frame}
+                selection={selection}
+                select={select}
+                onInspectRover={() => setSection("infrastructure")}
+              />
+            </div>
+          </SectionGroup>
+
+          <SectionGroup
             title="Key metrics"
             subtitle="Hover to sync crosshair · click to pin timestamp"
             action={<button type="button" className="text-button" onClick={() => setSection("metrics")}>All 6 metrics →</button>}
@@ -433,6 +459,16 @@ export function Dashboard({
               <MissionWorkloadsWidget contracts={frame.world.contracts} />
             </SectionGroup>
           )}
+
+          <SectionGroup
+            title="Mission activity"
+            subtitle="Recent simulation events"
+            action={<button type="button" className="text-button" onClick={() => setSection("logs")}>Open Logs Explorer →</button>}
+          >
+            <section className="panel activity-panel" aria-label="Mission activity">
+              <TraceLog entries={frame.trace} limit={6} />
+            </section>
+          </SectionGroup>
         </div>
       )}
 
@@ -483,8 +519,19 @@ export function Dashboard({
 
       {section === "infrastructure" && (
         <div className="cm-stack">
-          <SectionGroup title="Campus inventory" subtitle={`${frame.world.facilities.length} facilities · ${frame.world.rovers.length} rovers`}>
-            <ResourceInventoryWidget frame={frame} />
+          <SectionGroup
+            title="Campus inventory & inspector"
+            subtitle={`${frame.world.facilities.length} facilities · ${frame.world.rovers.length} rovers · click any row to inspect`}
+          >
+            <div className="cm-infra-layout">
+              <ResourceInventoryWidget frame={frame} selection={selection} onSelect={select} />
+              <AssetInspectorPanel
+                frame={frame}
+                selection={selection}
+                select={select}
+                locateInWorld={locateInWorld}
+              />
+            </div>
           </SectionGroup>
 
           <SectionGroup title="Thermal & power trends">
