@@ -32,3 +32,12 @@ The replacement project key connected six distinct Managed Agents sessions. Deci
 - Four rovers completed eight operations. They used one $32 replacement and restored service from a minimum of 120 to 301 accelerator-equivalent units. The engine confirmed sustained recovery and archived at tick 945. A CARGO turn timed out after receiving its execution receipt. The physical command completed.
 - Plan SHA-256 `da06ab1563b3c6594c9fac00739afb867b361fd1b25a0771b0223f40f0a00c3b`. Test report SHA-256 `39883a9565a079d78e3e46aa33904b49d19353153757f0874dcfefe690063ef6`.
 - The hosted replay issued zero OpenAI calls and matched the final physical and financial state at tick 945 with SHA-256 `2ec7c15a2d172b77cce3d61bf7576c7b410a37a22472f1aab06026488f7a224b`. A separate Node replay differed only by `2.98 × 10⁻⁸ J` in the battery total.
+
+## Rover station release
+
+The four marked bays are GRID `(10,16)`, THERMAL `(19,10)`, CARGO `(23,22)` and INSPECTOR `(13,10)`. Rovers reserve road cells and drive back once their work is complete. The archive stores the layout flag so older recordings retain their original road graph and rover starting positions.
+
+- Cloudflare revisions `88308c43cc6946aa9482b40f6d6e0a60` for web, `b52c5e5c76a64c59aad70c4a59c9b391` for simulation and `7a770f2b183d43f2af1894990b80349a` for the private validator.
+- The 14:23 JST LIVE AI run used six sessions and a Decisions classification. Its first plan passed the three isolated tests and independent review. Four rovers finished all eight steps and returned to their bays. Service recovered from 120 to 337 units and used one $32 replacement. The application reported zero OpenAI errors.
+- Plan SHA-256 `45c9391eb48d390b55ea775b0059b4e94ec133d2420ca412fc8a15f151be83b1`. Test report SHA-256 `f53c216220b317751b674f314e8ffb7ea58cf750f2dc26df87f323e30fba254e`. The offline replay of the recorded commands matched the final state at tick 1325 within `2.98 × 10⁻⁸ J` in the battery total.
+- Chrome at 1920 × 1080 and DPR 1.5 displayed all four rover markers without overlap. The non-fallback Apple Metal 3 WebGPU adapter reported 67 FPS with no page errors. Anonymous review access remained HTTP 200 and the four tested search crawlers returned HTTP 403.

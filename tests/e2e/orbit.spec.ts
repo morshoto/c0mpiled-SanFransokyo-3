@@ -27,6 +27,9 @@ test("two viewers share a city, deterministic recovery and verified replay", asy
   expect(speed.ok()).toBeTruthy();
   await expect.poll(() => trace.some((message) => message.world.simulationId === id && message.world.tick > 5)).toBe(true);
   await expect.poll(() => otherTrace.some((message) => message.world.simulationId === id && message.world.tick > 5)).toBe(true);
+  await first.getByRole("button", { name: "Open Factory" }).click();
+  await expect(first.getByRole("dialog", { name: "Software Factory" })).toBeVisible();
+  await Promise.all([first.close(), second.close()]);
   await expect.poll(async () => {
     const { frame: current }: Bootstrap = await (await request.get("/api/bootstrap")).json();
     return current.replayAvailable ? current.plan?.phase : current.message;
@@ -47,9 +50,6 @@ test("two viewers share a city, deterministic recovery and verified replay", asy
     expect(station).toEqual({ x, z });
     expect(state).toBe("at station");
   }
-  await expect(first.getByRole("button", { name: "Open Factory" })).toBeVisible();
-  await first.getByRole("button", { name: "Open Factory" }).click();
-  await expect(first.getByRole("dialog", { name: "Software Factory" })).toBeVisible();
   const replay = await request.post("/api/control", { data: { action: "start", mode: "REPLAY" } });
   const { frame: replayFrame }: Bootstrap = await replay.json();
   expect(replayFrame.mode).toBe("REPLAY");

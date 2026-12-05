@@ -105,7 +105,7 @@ export const ROVER_START: Record<RobotRole, Cell> = {
   INSPECTOR: { x: 15, z: 11 },
 };
 
-// Single-entry bays beside the service roads keep parked rovers out of traffic.
+// Marked bays beside the service roads keep parked rovers clear of the main routes.
 export const ROVER_STATIONS: Record<RobotRole, Cell> = {
   GRID: { x: 10, z: 16 },
   THERMAL: { x: 19, z: 10 },

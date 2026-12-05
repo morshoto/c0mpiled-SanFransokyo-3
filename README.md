@@ -29,7 +29,7 @@ To enable `LIVE AI`, provide a dedicated OpenAI project key with Managed Agents 
 
 ## How the demo works
 
-- **World** shows the actual WebGPU or WebGL2 backend, operating systems, heat, four rovers and current incident. Click a facility or rover, drag to pan, and use the camera controls to zoom or rotate.
+- **World** shows the actual WebGPU or WebGL2 backend, operating systems, heat, four rovers and current incident. Each rover starts at its own marked bay and drives back when its assignments are complete. Click a facility or rover, drag to pan, and use the camera controls to zoom or rotate.
 - **Factory** exposes the runbook version, test and approval hashes, delayed-part and closed-road checks, dependencies, and completion evidence.
 - **Dashboard** derives compute delivery, contracts, cost and revenue from the same simulation history. The protection-only comparison uses the same seed and clock. Its reported revenue delta is gross service revenue. Repair costs and operating cash are tracked separately.
 - **LIVE AI** uses six independent OpenAI Managed Agents sessions and typed Decisions evidence. **RULES** uses local decisions against the same command and approval boundary. **REPLAY** reapplies recorded commands and verifies the final world hash. Provider and graphics failures are visible in the console.
