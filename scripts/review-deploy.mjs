@@ -150,9 +150,11 @@ async function main() {
     return;
   }
   if (command !== 'deploy') throw new Error('Usage: review-deploy.mjs deploy | link <sha> <workers-subdomain>');
-  const { origin, reused } = await deployReview(process.env);
-  const message = `Cloudflare review ${reused ? 'verified' : 'published'} for \`${process.env.REVIEW_SHA}\` at \`${origin}\`.\n\n` +
-    'Use the [team link instructions](https://github.com/morshoto/c0mpiled-SanFransokyo-3/blob/main/docs/cloudflare-review-ci.md#審査-url-を取得する) to obtain the complete URL.\n';
+  const { reused } = await deployReview(process.env);
+  const deployedSha = process.env.REVIEW_SHA;
+  const message = `Cloudflare review ${reused ? 'verified' : 'published'} for \`${deployedSha}\`.\n\n` +
+    `Get the complete private review URL with \`node scripts/review-link.mjs ${deployedSha}\` ` +
+    'from an updated checkout. [Team link instructions](https://github.com/morshoto/c0mpiled-SanFransokyo-3/blob/main/docs/cloudflare-review-ci.md#審査-url-を取得する).\n';
   console.log(message);
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, message);
 }

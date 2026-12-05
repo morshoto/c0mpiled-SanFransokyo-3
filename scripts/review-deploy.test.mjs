@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { deployReview, reviewTarget } from './review-deploy.mjs';
+import { openReviewLink, reviewSha, sealReviewLink } from './review-link.mjs';
 
 const config = {
   REVIEW_SHA: 'a'.repeat(40), CLOUDFLARE_WORKERS_SUBDOMAIN: 'review-test',
@@ -113,4 +115,22 @@ test('missing credentials and a mismatched account never write to Cloudflare', a
   await assert.rejects(deployReview({ ...config, CLOUDFLARE_API_TOKEN: '' }, mock.request), /Set CLOUDFLARE_API_TOKEN/);
   await assert.rejects(deployReview(config, mock.request), /account subdomain did not match/);
   assert.deepEqual(mock.writes, []);
+});
+
+test('a verified review link is readable only with the one-time recipient key', async () => {
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 3072 });
+  const env = { ...config, REVIEW_RECIPIENT_KEY: publicKey.export({ format: 'der', type: 'spki' }).toString('base64') };
+  assert.equal(reviewSha(target.origin), config.REVIEW_SHA);
+  assert.equal(reviewSha(config.REVIEW_SHA), config.REVIEW_SHA);
+  assert.throws(() => reviewSha('https://example.org/'));
+  const encrypted = await sealReviewLink(env, async (url, request) => {
+    assert.equal(url, target.url);
+    assert.equal(request.method, 'HEAD');
+    assert.equal(request.redirect, 'manual');
+    return new Response(null, { status: 200, headers: { 'X-Robots-Tag': 'noindex' } });
+  });
+  assert.ok(!encrypted.includes(target.demoToken));
+  assert.equal(openReviewLink(encrypted, privateKey, config.REVIEW_SHA), target.url);
+  assert.throws(() => openReviewLink(encrypted, privateKey, 'c'.repeat(40)), /requested commit/);
+  await assert.rejects(sealReviewLink(env, async () => new Response(null, { status: 404 })), /did not respond/);
 });

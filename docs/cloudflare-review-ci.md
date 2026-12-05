@@ -22,7 +22,15 @@ GitHub の **Settings → Environments** に `cloudflare-review` を作成し、
 
 ## 審査 URL を取得する
 
-このリポジトリは公開されているため、Actions のログと Summary には SHA とホスト名を表示します。以下をリポジトリのルートから Bash で実行すると、出力に審査 URL 全体が表示されます。`REVIEW_SHA` はデプロイの Summary にある40桁の SHA に置き換えます。
+審査 URL には `/demo/…/` が必要です。ホスト名だけを開くと HTTP 404 が返ります。GitHub CLI にリポジトリの書き込み権限を持つアカウントでログインし、最新の `main` を取得してから、リポジトリのルートで以下を実行します。
+
+```bash
+node scripts/review-link.mjs 'SUMMARY_に表示された40桁の_SHA'
+```
+
+以前の Summary に表示されたホスト URL 全体も引数に指定できます。このコマンドは GitHub Actions に一度限りの公開鍵を渡し、暗号化された URL を受け取ってローカルで復号します。完全な URL は手元の端末に表示されます。公開の Summary にはコマンドと SHA を記載します。 [GitHub Actions の手動実行権限](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+
+発行時のキーを保管している運用担当者は、次のコマンドでも URL を取得できます。
 
 ```bash
 REVIEW_SHA='GITHUB_ACTIONS_SUMMARY_SHA'
