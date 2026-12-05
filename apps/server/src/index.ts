@@ -10,7 +10,7 @@ import {
   activatePlan, assemblePlan, authorizeStep, availableSteps, builtInDraft, hashCanonical, issueApproval, validatePlan,
 } from "../../../packages/factory/src/index.ts";
 import {
-  aiBudget, providerError, runDecision, runProviderTurn, toolSchemas, toolsFor,
+  aiBudget, isProviderTransportError, providerError, runDecision, runProviderTurn, toolSchemas, toolsFor,
   type AiEnvironment, type PendingAction, type ProviderJob, type ToolName, type ToolResult, type Usage,
 } from "./openai.ts";
 import { createState, projectFrame, type AgentState, type Recording, type RoomState } from "./state.ts";
@@ -420,13 +420,18 @@ export class OrbitRoom extends DurableObject<Env> {
     const incident = current.incident;
     if (!incident) return;
     const artifact = this.room.plan;
+    if (this.room.mode === "LIVE AI" && (incident.status === "detected" || incident.status === "diagnosed")) {
+      this.seekDecision();
+    }
     if (incident.status === "detected") {
       if (this.room.mode === "LIVE AI") {
-        this.seekDecision();
         if (!Object.values(this.room.commands).some((command) => !command.planHash)) {
           const key = incident.id + ":diagnose:" + this.room.toolRevision;
           this.enqueue("INSPECTOR", key, "A cooling anomaly requires field localization. Call diagnose to accept the safe inspection, then wait for the actual observation.");
-          if (this.getRole("INSPECTOR").status === "error") this.enqueue("THERMAL", key, "Field diagnosis is still needed. Call diagnose if available.");
+          const inspector = this.getRole("INSPECTOR");
+          if (!inspector.job && (inspector.status === "error" || (inspector.lastInputKey === key && inspector.attempts >= 2))) {
+            this.enqueue("THERMAL", key, "Field diagnosis is still needed. Call diagnose if available.");
+          }
         }
       } else if (!Object.values(this.room.commands).some((command) => !command.planHash)) {
         this.diagnose("INSPECTOR", "rules-" + incident.id + "-diagnosis");
@@ -554,7 +559,7 @@ export class OrbitRoom extends DurableObject<Env> {
     }));
   }
 
-  private async validateDraft(draft: Draft, author: string): Promise<ToolResult> {
+  private async validateDraft(draft: Draft, author: string, signal?: AbortSignal): Promise<ToolResult> {
     const state = this.room;
     const prior = state.plan;
     if (state.validationPending || (prior && !["DRAFT", "REVISION_REQUIRED", "STALE", "FAILED"].includes(prior.phase))) return deny("There is already an active artifact.");
@@ -564,6 +569,7 @@ export class OrbitRoom extends DurableObject<Env> {
     const current = snapshot(world);
     const plan = assemblePlan(draft, current, version);
     const hash = await hashCanonical(plan);
+    if (signal?.aborted) return deny("The planner turn expired.");
     if (this.room !== state || state.plan !== prior || state.validationPending) return deny("The active incident changed.");
     if (prior) state.previousPlans.push({ version: prior.plan.version, phase: prior.phase, hash: prior.hash, steps: prior.plan.steps, reason: prior.reason });
     const artifact: RoomState["plan"] = {
@@ -579,11 +585,13 @@ export class OrbitRoom extends DurableObject<Env> {
       if (errors.length) throw new Error(errors.join(" "));
       const validation = await this.env.VALIDATOR.fetch("https://validator/test", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ plan, planHash: hash, world }),
+        signal,
       });
       if (!validation.ok) throw new Error("Isolated validator returned HTTP " + validation.status + ".");
       const report = await validation.json<TestReport>();
       if (report.planHash !== hash) throw new Error("Validation returned a different plan hash.");
       const reportHash = await hashCanonical(report);
+      signal?.throwIfAborted();
       if (this.room !== state || state.plan !== artifact) return deny("The simulation changed during validation.");
       artifact.report = report;
       artifact.reportHash = reportHash;
@@ -605,12 +613,13 @@ export class OrbitRoom extends DurableObject<Env> {
     }
   }
 
-  private async approve(reviewer: string, reason: string): Promise<ToolResult> {
+  private async approve(reviewer: string, reason: string, signal?: AbortSignal): Promise<ToolResult> {
     const state = this.room;
     const artifact = state.plan;
     if (!artifact || artifact.phase !== "IN_REVIEW") return deny("No plan is under review.");
     try {
       const approval = await issueApproval(artifact, reviewer, reason, () => snapshot(state.world), new Date());
+      if (signal?.aborted) return deny("The review turn expired.");
       if (this.room !== state || state.plan !== artifact || artifact.phase !== "IN_REVIEW") return deny("The active artifact changed.");
       artifact.approval = approval;
       artifact.phase = "APPROVED";
@@ -629,9 +638,16 @@ export class OrbitRoom extends DurableObject<Env> {
 
   private enqueue(role: Role, key: string, input: string) {
     const record = this.getRole(role);
-    if (record.job || record.lastInputKey === key || record.failures >= 2 || (!record.providerId && record.failures > 0)) return;
+    if (record.job || (!record.providerId && record.failures > 0)) return;
+    const attempts = record.lastInputKey === key ? record.attempts ?? 0 : 0;
+    if (attempts >= 2) return;
     record.lastInputKey = key;
-    record.job = { id: crypto.randomUUID(), simulationId: this.room.id, role, input, sessionId: record.providerId, phase: "queued" };
+    record.attempts = attempts + 1;
+    record.failures = 0;
+    record.job = {
+      id: crypto.randomUUID(), simulationId: this.room.id, role, input, sessionId: record.providerId, phase: "queued",
+      kind: record.providerId ? "input" : "create",
+    };
     record.status = "queued";
     record.detail = "Waiting for a turn slot.";
   }
@@ -665,7 +681,12 @@ export class OrbitRoom extends DurableObject<Env> {
           this.log("agent", "Session connected", "Dedicated Managed Agents session is active.", record.role);
           this.publish();
         },
-        dispatch: (action) => this.dispatch(job, action),
+        saveSubmission: (previousTurnId) => {
+          if (this.room !== state || record.job?.id !== job.id) return;
+          record.job = { ...record.job, previousTurnId };
+          this.publish();
+        },
+        dispatch: (action, signal) => this.dispatch(job, action, signal),
       }).then((usage) => {
         if (this.room !== state || record.job?.id !== job.id) return;
         this.accumulate(usage, Date.now() - started);
@@ -680,7 +701,7 @@ export class OrbitRoom extends DurableObject<Env> {
         record.failures += 1;
         record.status = "error";
         record.detail = detail;
-        if (!record.providerId && record.failures === 1 && /timeout|connection|stream|network/i.test(detail)) {
+        if (!record.providerId && record.failures === 1 && isProviderTransportError(error)) {
           // Keep the original request ID for one read-only provider reconciliation.
           record.status = "queued";
         } else {
@@ -697,11 +718,11 @@ export class OrbitRoom extends DurableObject<Env> {
     }
   }
 
-  private async dispatch(job: ProviderJob, action: PendingAction): Promise<ToolResult> {
+  private async dispatch(job: ProviderJob, action: PendingAction, signal: AbortSignal): Promise<ToolResult> {
     const state = this.room;
     const role = this.getRole(job.role);
     const key = action.sessionId + ":" + action.turnId + ":" + action.callId;
-    if (state.id !== job.simulationId || role.providerId !== action.sessionId || role.job?.id !== job.id) return deny("The agent turn is stale.");
+    if (signal.aborted || state.id !== job.simulationId || role.providerId !== action.sessionId || role.job?.id !== job.id) return deny("The agent turn is stale.");
     const prior = state.toolResults[key];
     if (prior) return prior;
     const name = action.name as ToolName;
@@ -710,7 +731,7 @@ export class OrbitRoom extends DurableObject<Env> {
     if (typeof args === "string") {
       try { args = JSON.parse(args); } catch { return deny("Invalid JSON arguments."); }
     }
-    const result = await this.applyTool(name, args, job.role, action.sessionId, action.callId);
+    const result = await this.applyTool(name, args, job.role, action.sessionId, action.callId, signal);
     if (this.room === state && role.job?.id === job.id) {
       state.toolResults[key] = result;
       this.publish();
@@ -718,7 +739,7 @@ export class OrbitRoom extends DurableObject<Env> {
     return result;
   }
 
-  private async applyTool(name: ToolName, args: unknown, role: Role, session: string, callId: string): Promise<ToolResult> {
+  private async applyTool(name: ToolName, args: unknown, role: Role, session: string, callId: string, signal: AbortSignal): Promise<ToolResult> {
     const artifact = this.room.plan;
     if (name === "read_context") {
       const parsed = toolSchemas.read_context.safeParse(args);
@@ -738,7 +759,7 @@ export class OrbitRoom extends DurableObject<Env> {
     }
     if (name === "submit_draft") {
       const parsed = toolSchemas.submit_draft.safeParse(args);
-      return parsed.success ? this.validateDraft(parsed.data, session) : deny("The draft does not match the finite step schema.");
+      return parsed.success ? this.validateDraft(parsed.data, session, signal) : deny("The draft does not match the finite step schema.");
     }
     if (name === "submit_for_review") {
       const parsed = toolSchemas.submit_for_review.safeParse(args);
@@ -750,7 +771,7 @@ export class OrbitRoom extends DurableObject<Env> {
     if (name === "approve_plan") {
       const parsed = toolSchemas.approve_plan.safeParse(args);
       if (!parsed.success || artifact?.hash !== parsed.data.planHash || artifact.reportHash !== parsed.data.reportHash) return deny("Plan or test report hash mismatch.");
-      return this.approve(session, parsed.data.reason);
+      return this.approve(session, parsed.data.reason, signal);
     }
     if (name === "request_changes") {
       const parsed = toolSchemas.request_changes.safeParse(args);

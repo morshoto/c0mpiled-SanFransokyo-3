@@ -25,6 +25,7 @@ export interface AgentState extends RoleStatus {
   providerId: string | null;
   job: ProviderJob | null;
   lastInputKey: string | null;
+  attempts: number;
   failures: number;
 }
 export interface CommandScope {
@@ -65,7 +66,7 @@ export function createState(mode: Mode, seed = DEFAULT_SEED, seq = 0): RoomState
     id, mode, speed: 0, startedAt: null, seq, world: createWorld(seed, id),
     roles: ROLES.map((role) => ({
       role, session: null, status: "idle", detail: "Awaiting an operational event.",
-      providerId: null, job: null, lastInputKey: null, failures: 0,
+      providerId: null, job: null, lastInputKey: null, attempts: 0, failures: 0,
     })),
     plan: null, previousPlans: [],
     evidence: null, decisionRequestedFor: null,

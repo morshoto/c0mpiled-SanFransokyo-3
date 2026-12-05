@@ -48,11 +48,14 @@ export interface ProviderJob {
   input: string;
   sessionId: string | null;
   phase: "queued" | "sending";
+  kind?: "create" | "input";
+  previousTurnId?: string | null;
 }
 export interface TurnHooks {
   isCurrent: () => boolean;
   saveSession: (id: string) => void;
-  dispatch: (action: PendingAction) => Promise<ToolResult>;
+  saveSubmission?: (previousTurnId: string | null) => void;
+  dispatch: (action: PendingAction, signal: AbortSignal) => Promise<ToolResult>;
 }
 export interface Usage { input: number; output: number; costUsd: number | null }
 
@@ -131,7 +134,11 @@ export async function runProviderTurn(env: AiEnvironment, job: ProviderJob, hook
   const configured = Number(env.AI_TURN_TIMEOUT_MS ?? 20_000);
   const abort = AbortSignal.timeout(Number.isFinite(configured) ? Math.max(1_000, Math.min(configured, 90_000)) : 20_000);
   const model = getModel(env, job.role);
+  const kind = job.kind ?? (job.sessionId ? "input" : "create");
   let sessionId = job.sessionId;
+  let rootTurnId: string | null = null;
+  let previousTurnId = job.previousTurnId;
+  let ownsActiveTurn = false;
   let toolCount = 0;
   const handled = new Set<string>();
   const requestOptions = { signal: abort };
@@ -143,39 +150,54 @@ export async function runProviderTurn(env: AiEnvironment, job: ProviderJob, hook
   }
 
   async function satisfyRequiredActions(session: AgentSession) {
+    if (!sessionId || session.id !== sessionId) return;
     for (const call of session.required_actions) {
       if (call.type !== "function_call") throw new Error("An unsupported action was requested.");
-      if (handled.has(call.call_id)) continue;
+      if (rootTurnId !== null && call.turn_id !== rootTurnId) continue;
+      rootTurnId = call.turn_id;
+      const receiptKey = `${call.turn_id}:${call.call_id}`;
+      if (handled.has(receiptKey)) continue;
       if (!hooks.isCurrent() || abort.aborted || ++toolCount > 8) throw new Error("Action window expired or tool limit reached.");
       const result = await hooks.dispatch({
         sessionId: session.id, turnId: call.turn_id, callId: call.call_id, name: call.name, arguments: call.arguments,
-      });
+      }, abort);
       if (!hooks.isCurrent() || abort.aborted) throw new Error("Action window expired.");
       const common = { type: "agent.session.input.tool_result", turn_id: call.turn_id, call_id: call.call_id } as const;
       await sessions.events.create(session.id, {
         events: [result.ok
           ? { ...common, success: true, output: JSON.stringify(result.value ?? {}) }
           : { ...common, success: false, error: result.error ?? "Action rejected." }],
-      }, requestOptions);
-      handled.add(call.call_id);
+      }, { ...requestOptions, headers: { "Idempotency-Key": receiptKey } });
+      handled.add(receiptKey);
     }
   }
 
   async function drain(stream: AsyncIterable<AgentSessionEvent>): Promise<Usage | null> {
     for await (const event of stream) {
       if (!hooks.isCurrent()) throw new Error("Simulation changed.");
+      if ("session_id" in event && event.session_id && sessionId && event.session_id !== sessionId) continue;
       switch (event.type) {
         case "agent.session.created":
           saveSession(event.session.id);
+          break;
+        case "agent.session.turn.created":
+        case "agent.session.turn.in_progress":
+          if (event.turn.subagent_id === null && event.turn.session_id === sessionId) rootTurnId ??= event.turn_id;
           break;
         case "agent.session.requires_action":
           await satisfyRequiredActions(event.session);
           break;
         case "agent.session.turn.completed":
-          if (event.turn.subagent_id === null) return agentSpend(model, event.usage);
+          if (event.turn.subagent_id === null && event.turn.session_id === sessionId && (rootTurnId === null || rootTurnId === event.turn_id)) {
+            return agentSpend(model, event.usage);
+          }
           break;
         case "agent.session.turn.failed":
         case "agent.session.turn.cancelled":
+          if (event.turn.subagent_id === null && event.turn.session_id === sessionId && (rootTurnId === null || rootTurnId === event.turn_id)) {
+            throw new Error(event.type);
+          }
+          break;
         case "agent.session.failed":
         case "agent.session.budget_reached":
         case "error":
@@ -185,14 +207,42 @@ export async function runProviderTurn(env: AiEnvironment, job: ProviderJob, hook
     throw new Error("Provider stream disconnected before terminal turn evidence.");
   }
 
+  async function latestRoot(id: string) {
+    const page = await sessions.turns.list(id, { order: "desc", limit: 10 }, requestOptions);
+    return page.data.find((turn) => turn.subagent_id === null);
+  }
+
+  async function submitInput(id: string) {
+    if (!hooks.isCurrent() || abort.aborted) throw new Error("Action window expired.");
+    const input: AgentSessionInputMessageParam = { role: "user", content: [{ type: "input_text", text: job.input }] };
+    // A transport failure can happen after the provider accepted this input.
+    ownsActiveTurn = true;
+    await sessions.events.create(id, { events: [{ type: "agent.session.input.message", input: [input] }] }, {
+      ...requestOptions, headers: { "Idempotency-Key": job.id },
+    });
+  }
+
   async function reconcile(id: string): Promise<Usage | null> {
     const stream = await sessions.events.stream(id, requestOptions);
     try {
       const session = await sessions.retrieve(id, requestOptions);
-      await sessions.items.list(id, { order: "desc", limit: 12 }, requestOptions);
-      if (session.status === "idle") return null;
       if (session.status === "failed" || session.status === "budget_reached") throw new Error(`Session is ${session.status}.`);
-      await satisfyRequiredActions(session);
+      if (session.status === "idle") {
+        const latest = await latestRoot(id);
+        if (kind === "create" || (latest && latest.id !== previousTurnId)) {
+          ownsActiveTurn = false;
+          if (latest && latest.status !== "completed") throw new Error(`The reconciled turn is ${latest.status}.`);
+          return agentSpend(model, latest?.usage ?? null);
+        }
+        if (previousTurnId === undefined) throw new Error("The interrupted submission has no persisted turn baseline.");
+        await submitInput(id);
+      } else {
+        ownsActiveTurn = true;
+        // The provider can still list an action whose receipt was accepted before disconnect.
+        // Dispatch reuses the persisted receipt, and the provider submission reuses its key.
+        handled.clear();
+        await satisfyRequiredActions(session);
+      }
       return await drain(stream);
     } finally {
       stream.controller.abort();
@@ -207,6 +257,7 @@ export async function runProviderTurn(env: AiEnvironment, job: ProviderJob, hook
       return await reconcile(found.data[0].id);
     }
     if (!sessionId) {
+      ownsActiveTurn = true;
       const stream = await sessions.create({
         agent: {
           model,
@@ -229,29 +280,32 @@ export async function runProviderTurn(env: AiEnvironment, job: ProviderJob, hook
         stream.controller.abort();
       }
     }
-    if (job.phase === "sending") return await reconcile(sessionId);
-    const state = await sessions.retrieve(sessionId, requestOptions);
+    if (job.phase === "sending" && (kind === "create" || previousTurnId !== undefined)) return await reconcile(sessionId);
+    let state = await sessions.retrieve(sessionId, requestOptions);
+    for (const delay of [200, 400, 800]) {
+      if (state.status !== "in_progress") break;
+      await new Promise<void>((resolve) => setTimeout(resolve, delay));
+      state = await sessions.retrieve(sessionId, requestOptions);
+    }
     if (state.status !== "idle") throw new Error(`Session is ${state.status}. Awaiting reconciliation.`);
+    previousTurnId = (await latestRoot(sessionId))?.id ?? null;
+    hooks.saveSubmission?.(previousTurnId);
     const stream = await sessions.events.stream(sessionId, requestOptions);
-    const input: AgentSessionInputMessageParam = { role: "user", content: [{ type: "input_text", text: job.input }] };
     try {
-      await sessions.events.create(sessionId, { events: [{ type: "agent.session.input.message", input: [input] }] }, {
-        ...requestOptions, headers: { "Idempotency-Key": job.id },
-      });
+      await submitInput(sessionId);
       return await drain(stream);
     } finally {
       stream.controller.abort();
     }
   } catch (error) {
-    if (!abort.aborted && sessionId && hooks.isCurrent() && error instanceof Error &&
-      /disconnected|network|connection/i.test(error.message)) {
+    if (!abort.aborted && sessionId && ownsActiveTurn && hooks.isCurrent() && isProviderTransportError(error)) {
       try {
         return await reconcile(sessionId);
       } catch {
         // Close the turn below. Session and applied actions remain in the ledger.
       }
     }
-    if (sessionId) {
+    if (sessionId && ownsActiveTurn) {
       await sessions.events.create(sessionId, { events: [{ type: "agent.session.input.cancel" }] }, {
         signal: AbortSignal.timeout(3_500),
       }).catch(() => undefined);
@@ -299,7 +353,14 @@ export async function runDecision(env: AiEnvironment, world: WorldSnapshot): Pro
   };
 }
 
+export function isProviderTransportError(error: unknown): boolean {
+  return error instanceof OpenAI.APIConnectionError || error instanceof OpenAI.APIUserAbortError
+    || (error instanceof Error && error.message.startsWith("Provider stream disconnected"));
+}
+
 export function providerError(error: unknown): string {
+  if (error instanceof OpenAI.APIConnectionTimeoutError || error instanceof OpenAI.APIUserAbortError) return "OpenAI turn timed out.";
+  if (error instanceof OpenAI.APIConnectionError) return "OpenAI connection failed.";
   if (error instanceof OpenAI.APIError) return `OpenAI HTTP ${error.status ?? "transport error"}${error.code ? ` (${error.code})` : ""}`;
   if (error instanceof Error) return error.message.slice(0, 180).replace(/sk-[\w-]+/g, "[secret]");
   return "Unexpected OpenAI error.";
