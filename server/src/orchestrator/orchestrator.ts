@@ -1,0 +1,314 @@
+import {
+  type AgentRole,
+  type AgentStatusState,
+  type EconomicsSample,
+  type ExecutionMode,
+  type FactoryEvent,
+  type FactoryEventType,
+  type IncidentRecord,
+  type PipelineStage,
+  type Runbook,
+  type WorldState,
+} from "../domain/index.js";
+import {
+  SoftwareFactoryPipeline,
+  type FactoryAgentAdapter,
+} from "../factory/index.js";
+import {
+  LiveAgentAdapter,
+  loadDefaultReplayRecording,
+  ReplayAgentAdapter,
+  RulesAgentAdapter,
+  SessionRecorderAdapter,
+  type ReplayRecording,
+} from "../modes/index.js";
+import {
+  cloneWorldState,
+  createInitialWorldState,
+  defaultIncidentRegistry,
+  stepWorld,
+  type IncidentRegistry,
+} from "../sim/index.js";
+
+export type EventSubscriber = (event: FactoryEvent) => void;
+
+export interface OrchestratorSnapshot {
+  mode: ExecutionMode;
+  paused: boolean;
+  speed: number;
+  pipelineStage: PipelineStage;
+  world: WorldState;
+  agents: Record<AgentRole, AgentStatusState>;
+  runbooks: Runbook[];
+  availableScenarios: Array<{ id: string; title: string; summary: string }>;
+  recentEvents: FactoryEvent[];
+}
+
+export interface DashboardSnapshot {
+  tick: number;
+  simTimeSec: number;
+  mode: ExecutionMode;
+  pipelineStage: PipelineStage;
+  gpuTotal: number;
+  gpuAvailable: number;
+  temperatureC: number;
+  uptimePct: number;
+  currentHourlyRevenueUsd: number;
+  potentialHourlyRevenueUsd: number;
+  monthlyProjectedRevenueUsd: number;
+  opportunityLossUsd: number;
+  cumulativeRevenueUsd: number;
+  cumulativeProfitUsd: number;
+  history: EconomicsSample[];
+}
+
+export interface OrbitFoundryOrchestratorOptions {
+  initialMode?: ExecutionMode;
+  tickIntervalMs?: number;
+  autoStart?: boolean;
+  respectThoughtDelays?: boolean;
+  incidentRegistry?: IncidentRegistry;
+  replayRecording?: ReplayRecording;
+  liveAdapter?: LiveAgentAdapter;
+}
+
+const MAX_EVENT_BUFFER = 200;
+
+export class OrbitFoundryOrchestrator {
+  private mode: ExecutionMode;
+  private readonly tickIntervalMs: number;
+  private readonly registry: IncidentRegistry;
+  private readonly respectThoughtDelays: boolean;
+  private readonly defaultReplayRecording: ReplayRecording;
+  private readonly liveAdapter: LiveAgentAdapter;
+
+  private world: WorldState;
+  private paused = false;
+  private speed = 1;
+  private timer: NodeJS.Timeout | null = null;
+  private eventSeq = 0;
+  private readonly eventBuffer: FactoryEvent[] = [];
+  private readonly subscribers = new Set<EventSubscriber>();
+
+  private recorderAdapter: SessionRecorderAdapter;
+  private pipeline: SoftwareFactoryPipeline;
+  private processingIncident = false;
+
+  constructor(options: OrbitFoundryOrchestratorOptions = {}) {
+    this.mode = options.initialMode ?? "RULES";
+    this.tickIntervalMs = options.tickIntervalMs ?? 500;
+    this.respectThoughtDelays = options.respectThoughtDelays ?? true;
+    this.registry = options.incidentRegistry ?? defaultIncidentRegistry;
+    this.defaultReplayRecording =
+      options.replayRecording ?? loadDefaultReplayRecording();
+    this.liveAdapter =
+      options.liveAdapter ??
+      new LiveAgentAdapter({
+        fallbackAdapter: new ReplayAgentAdapter(this.defaultReplayRecording),
+      });
+
+    this.world = createInitialWorldState();
+    this.recorderAdapter = new SessionRecorderAdapter(
+      this.createAdapterForMode(this.mode)
+    );
+    this.pipeline = new SoftwareFactoryPipeline({
+      adapter: this.recorderAdapter,
+      maxRevisions: 4,
+      respectThoughtDelays: this.respectThoughtDelays,
+      onEvent: (evt) => this.broadcast(evt),
+    });
+
+    if (options.autoStart ?? true) {
+      this.start();
+    }
+  }
+
+  private createAdapterForMode(mode: ExecutionMode): FactoryAgentAdapter {
+    switch (mode) {
+      case "RULES":
+        return new RulesAgentAdapter();
+      case "REPLAY":
+        return new ReplayAgentAdapter(this.defaultReplayRecording);
+      case "LIVE":
+        return this.liveAdapter;
+    }
+  }
+
+  private broadcast(event: FactoryEvent): void {
+    // Keep high-frequency world.tick out of timeline ring buffer so agent logs are never evicted
+    if (event.type !== "world.tick") {
+      this.eventBuffer.push(event);
+      if (this.eventBuffer.length > MAX_EVENT_BUFFER) {
+        this.eventBuffer.splice(0, this.eventBuffer.length - MAX_EVENT_BUFFER);
+      }
+    }
+    for (const sub of this.subscribers) {
+      sub(event);
+    }
+  }
+
+  private emit(type: FactoryEventType, payload: Record<string, unknown>): void {
+    this.eventSeq += 1;
+    this.broadcast({
+      id: `orch-${this.eventSeq}`,
+      type,
+      timestamp: new Date().toISOString(),
+      payload,
+    });
+  }
+
+  start(): void {
+    if (this.timer) return;
+    const interval = Math.max(50, Math.round(this.tickIntervalMs / this.speed));
+    this.timer = setInterval(() => {
+      if (!this.paused) {
+        this.stepTick();
+      }
+    }, interval);
+  }
+
+  stop(): void {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+  }
+
+  subscribe(subscriber: EventSubscriber): () => void {
+    this.subscribers.add(subscriber);
+    return () => {
+      this.subscribers.delete(subscriber);
+    };
+  }
+
+  setMode(mode: ExecutionMode): void {
+    this.mode = mode;
+    this.recorderAdapter = new SessionRecorderAdapter(
+      this.createAdapterForMode(mode)
+    );
+    this.pipeline.setAdapter(this.recorderAdapter);
+  }
+
+  setControl(control: { paused?: boolean; speed?: number }): void {
+    if (typeof control.paused === "boolean") {
+      this.paused = control.paused;
+    }
+    if (typeof control.speed === "number" && control.speed > 0) {
+      this.speed = Math.min(10, Math.max(0.25, control.speed));
+      if (this.timer) {
+        this.stop();
+        this.start();
+      }
+    }
+  }
+
+  reset(): void {
+    this.world = createInitialWorldState();
+    this.paused = false;
+    this.processingIncident = false;
+    this.pipeline.reset();
+    this.recorderAdapter.resetRecording();
+    this.eventBuffer.length = 0;
+    this.emit("world.tick", {
+      tick: this.world.tick,
+      world: cloneWorldState(this.world),
+    });
+  }
+
+  stepTick(): WorldState {
+    // 1. Advance single RunbookExecutor if currently executing approved Runbook
+    this.world = this.pipeline.tickExecution(this.world);
+    // 2. Step deterministic physics & economics
+    this.world = stepWorld(this.world, this.world.tickDurationSec);
+    // 3. Check cooling recovery / automatic incident resolution
+    this.world = this.pipeline.evaluatePostStep(this.world);
+
+    this.emit("world.tick", {
+      tick: this.world.tick,
+      simTimeSec: this.world.simTimeSec,
+      temperatureC: this.world.buildings.compute_block_a.temperatureC,
+      gpuAvailable: this.world.buildings.compute_block_a.gpuAvailable,
+      hourlyRevenueUsd: this.world.economics.currentHourlyRevenueUsd,
+      opportunityLossUsd: this.world.economics.opportunityLossUsd,
+      world: cloneWorldState(this.world),
+    });
+
+    return cloneWorldState(this.world);
+  }
+
+  async triggerChaos(
+    scenarioId = "cooling_pump_failure"
+  ): Promise<IncidentRecord> {
+    if (this.processingIncident) {
+      throw new Error("An incident is already being processed by the factory");
+    }
+
+    this.processingIncident = true;
+    try {
+      const { world: faulted, incident } = this.registry.inject(
+        this.world,
+        scenarioId
+      );
+      this.world = faulted;
+
+      this.emit("incident.triggered", { incident });
+
+      // Simulate brief physical thermal onset so overheating & revenue dip are immediately visible
+      for (let i = 0; i < 12; i++) {
+        this.world = stepWorld(this.world, this.world.tickDurationSec);
+      }
+
+      const result = await this.pipeline.processIncident(this.world);
+      this.world = result.world;
+      return incident;
+    } finally {
+      this.processingIncident = false;
+    }
+  }
+
+  getLatestRecording(): ReplayRecording | null {
+    return this.recorderAdapter.getRecording() ?? this.defaultReplayRecording;
+  }
+
+  getSnapshot(): OrchestratorSnapshot {
+    return {
+      mode: this.mode,
+      paused: this.paused,
+      speed: this.speed,
+      pipelineStage: this.pipeline.getStage(),
+      world: cloneWorldState(this.world),
+      agents: this.pipeline.getAgentStatuses(),
+      runbooks: this.pipeline.getRunbooks(),
+      availableScenarios: this.registry.list().map((s) => ({
+        id: s.id,
+        title: s.title,
+        summary: s.summary,
+      })),
+      recentEvents: [...this.eventBuffer],
+    };
+  }
+
+  getDashboard(): DashboardSnapshot {
+    const compute = this.world.buildings.compute_block_a;
+    const econ = this.world.economics;
+    return {
+      tick: this.world.tick,
+      simTimeSec: this.world.simTimeSec,
+      mode: this.mode,
+      pipelineStage: this.pipeline.getStage(),
+      gpuTotal: compute.gpuTotal,
+      gpuAvailable: compute.gpuAvailable,
+      temperatureC: compute.temperatureC,
+      uptimePct: econ.uptimePct,
+      currentHourlyRevenueUsd: econ.currentHourlyRevenueUsd,
+      potentialHourlyRevenueUsd: econ.potentialHourlyRevenueUsd,
+      monthlyProjectedRevenueUsd: Number(
+        (econ.currentHourlyRevenueUsd * 24 * 30).toFixed(2)
+      ),
+      opportunityLossUsd: econ.opportunityLossUsd,
+      cumulativeRevenueUsd: econ.cumulativeRevenueUsd,
+      cumulativeProfitUsd: econ.cumulativeProfitUsd,
+      history: structuredClone(econ.history),
+    };
+  }
+}
