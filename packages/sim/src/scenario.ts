@@ -1,0 +1,179 @@
+import { TICK_SECONDS } from "../../contracts/src/index";
+import type { Cell, FacilityKind, NetworkEdge, RobotRole } from "../../contracts/src/index";
+
+export const ENGINE_VERSION = "orbit-foundry/sim@1";
+export const GRID_SIZE = 32;
+export const CELL_METERS = 8;
+export const PUMP_ID = "pump-alpha";
+export const WAREHOUSE_ID = "warehouse-1";
+export const SWITCHBOARD_ID = "switchboard-1";
+export const BACKUP_BATTERY_ID = "battery-backup";
+export const HABITAT_ID = "habitat-1";
+
+export const SOLAR_IRRADIANCE_W_M2 = 1361;
+export const STEFAN_BOLTZMANN_W_M2_K4 = 5.670374419e-8;
+export const DEMO_HAZARD_MULTIPLIER = 1500;
+export const PART_PRICE_USD = 32;
+export const HOURLY_PRICE_USD = 2;
+export const THERMAL_SHUTDOWN_K = 358;
+export const THERMAL_RESUME_K = 341;
+
+// All engineering and economic coefficients below are scenario assumptions.
+export const UNIT_WATTS = 1_000;
+export const MAINS_LIMIT_WATTS = 460_000;
+export const HABITAT_WATTS = 32_000;
+export const RELAY_WATTS = 4_000;
+export const WAREHOUSE_WATTS = 1_000;
+export const OPERATING_USD_PER_HOUR = 8;
+export const OPERATING_USD_PER_KWH = 0.14;
+export const CREDIT_USD_PER_UNSERVED_HOUR = 0.30;
+export const ROVER_BATTERY_JOULES = 7_200_000;
+export const ROVER_SPEED_METERS_PER_SECOND = 4;
+export const ROVER_DRIVE_WATTS = 1_800;
+export const ROVER_TOOL_WATTS = 400;
+export const ROVER_IDLE_WATTS = 60;
+
+export const FACILITIES = [
+  { id: "solar-1", label: "Helios West", kind: "solar", x: 5, z: 8 },
+  { id: "solar-2", label: "Helios East", kind: "solar", x: 24, z: 8 },
+  { id: "battery-1", label: "Main Battery", kind: "battery", x: 11, z: 10 },
+  { id: BACKUP_BATTERY_ID, label: "Habitat Reserve", kind: "battery", x: 24, z: 22 },
+  { id: SWITCHBOARD_ID, label: "Grid Control", kind: "switchboard", x: 12, z: 14 },
+  { id: "compute-1", label: "Compute A", kind: "compute", x: 17, z: 16 },
+  { id: "compute-2", label: "Compute B", kind: "compute", x: 23, z: 16 },
+  { id: PUMP_ID, label: "Pump A", kind: "pump", x: 16, z: 14 },
+  { id: "pump-beta", label: "Pump B", kind: "pump", x: 22, z: 17 },
+  { id: "radiator-1", label: "Radiator A", kind: "radiator", x: 18, z: 10 },
+  { id: "radiator-2", label: "Radiator B", kind: "radiator", x: 24, z: 14 },
+  { id: WAREHOUSE_ID, label: "Parts Depot", kind: "warehouse", x: 20, z: 18 },
+  { id: "relay-1", label: "Relay West", kind: "relay", x: 10, z: 20 },
+  { id: "relay-2", label: "Relay East", kind: "relay", x: 26, z: 16 },
+  { id: HABITAT_ID, label: "Kepler Habitat", kind: "habitat", x: 25, z: 22 },
+] as const satisfies readonly ({ id: string; label: string; kind: FacilityKind } & Cell)[];
+
+export const SOLAR_ARRAYS = [
+  { id: "solar-1", squareMeters: 695, efficiency: 0.28, normal: { x: 0, y: 0.8, z: 0.6 } },
+  { id: "solar-2", squareMeters: 605, efficiency: 0.28, normal: { x: 0, y: 0.8, z: 0.6 } },
+];
+
+export const BATTERIES = {
+  main: { id: "battery-1", capacityJoules: 180_000_000, chargeWatts: 95_000, dischargeWatts: 410_000 },
+  habitat: { id: BACKUP_BATTERY_ID, capacityJoules: 90_000_000, chargeWatts: 22_000, dischargeWatts: 40_000 },
+};
+export const BATTERY_MAX_JOULES = BATTERIES.main.capacityJoules + BATTERIES.habitat.capacityJoules;
+export const BATTERY_CHARGE_EFFICIENCY = 0.94;
+export const BATTERY_DISCHARGE_EFFICIENCY = 0.93;
+
+export const LOOPS = [
+  {
+    computeId: "compute-1", pumpId: PUMP_ID, radiatorId: "radiator-1", relayId: "relay-1",
+    installedUnits: 240, communicationsUnits: 250, pumpWatts: 8_000,
+    computeJoulesPerKelvin: 151_000, radiatorJoulesPerKelvin: 430_000,
+    conductanceWattsPerKelvin: 12_500, radiatorAreaMetersSquared: 565,
+    computeSolarWattsPerIrradiance: 2.8, radiatorSolarWattsPerIrradiance: 4.3,
+    initialComputeKelvin: 329, initialRadiatorKelvin: 309,
+  },
+  {
+    computeId: "compute-2", pumpId: "pump-beta", radiatorId: "radiator-2", relayId: "relay-2",
+    installedUnits: 120, communicationsUnits: 130, pumpWatts: 4_000,
+    computeJoulesPerKelvin: 110_000, radiatorJoulesPerKelvin: 265_000,
+    conductanceWattsPerKelvin: 7_500, radiatorAreaMetersSquared: 315,
+    computeSolarWattsPerIrradiance: 1.6, radiatorSolarWattsPerIrradiance: 2.2,
+    initialComputeKelvin: 296, initialRadiatorKelvin: 286,
+  },
+];
+export const CAPACITY_UNITS = LOOPS.reduce((sum, loop) => sum + loop.installedUnits, 0);
+
+export const HABITAT_RESERVE_EDGE = { from: BACKUP_BATTERY_ID, to: HABITAT_ID, kind: "power" } as const;
+
+export const NETWORK: readonly Omit<NetworkEdge, "active">[] = [
+  ...FACILITIES.filter(({ id, kind }) => id !== SWITCHBOARD_ID && kind !== "radiator").map(({ id }) => ({
+    from: SWITCHBOARD_ID, to: id, kind: "power" as const,
+  })),
+  HABITAT_RESERVE_EDGE,
+  ...LOOPS.flatMap(({ computeId, pumpId, radiatorId, relayId }) => [
+    { from: computeId, to: pumpId, kind: "cooling" as const },
+    { from: pumpId, to: radiatorId, kind: "cooling" as const },
+    { from: relayId, to: computeId, kind: "communications" as const },
+  ]),
+];
+
+export const ROVER_START: Record<RobotRole, Cell> = {
+  GRID: { x: 10, z: 15 },
+  THERMAL: { x: 17, z: 12 },
+  CARGO: { x: 21, z: 21 },
+  INSPECTOR: { x: 15, z: 11 },
+};
+
+const avenues = [3, 9, 15, 21, 27];
+const primaryServiceRoad = [
+  { x: 16, z: 12 }, { x: 16, z: 13 }, { x: 17, z: 12 }, { x: 17, z: 13 }, { x: 17, z: 14 },
+];
+
+export function makeRoads(): Cell[] {
+  const roads: Cell[] = [];
+  for (let x = 3; x <= 27; x++) {
+    for (let z = 3; z <= 27; z++) {
+      if (avenues.includes(x) || avenues.includes(z)) roads.push({ x, z });
+    }
+  }
+  return roads.concat(primaryServiceRoad);
+}
+
+export interface CustomerContract {
+  id: string;
+  demandUnits: number;
+  startsTick: number;
+  endsTick: number;
+  servedUnits: number;
+}
+
+function randomSeries(seed: number, stream: number): () => number {
+  let state = (seed ^ stream) >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let value = Math.imul(state ^ (state >>> 15), state | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return (((value ^ (value >>> 14)) >>> 0) + 1) / 4_294_967_297;
+  };
+}
+
+export function makeCustomers(seed: number): CustomerContract[] {
+  const sample = randomSeries(seed, 0x731fa936);
+  const sizes = [64, 56, 48, 44, 38, 29, 23, 13, 17];
+  return sizes.map((units, index) => ({
+    id: `contract-${index + 1}`,
+    demandUnits: units + Math.floor(sample() * 7) - 3,
+    startsTick: index < 7 ? 0 : Math.ceil((100 + index * 16 + 24 * sample()) / TICK_SECONDS),
+    endsTick: Math.ceil((600 + index * 110 + 90 * sample()) / TICK_SECONDS),
+    servedUnits: 0,
+  }));
+}
+
+export function makeHazards(seed: number): number[] {
+  const sample = randomSeries(seed, 0x48cb674d);
+  const exposureRatePerSecond = 0.0001 * DEMO_HAZARD_MULTIPLIER;
+  const laterRatePerSecond = 0.000003 * DEMO_HAZARD_MULTIPLIER;
+  const firstSeconds = -Math.log1p(-sample()) / exposureRatePerSecond;
+  const times = [Math.ceil(firstSeconds / TICK_SECONDS)];
+  let seconds = firstSeconds + 240;
+  while (seconds < 1_800) {
+    seconds += -Math.log1p(-sample()) / laterRatePerSecond;
+    if (seconds < 1_800) times.push(Math.ceil(seconds / TICK_SECONDS));
+  }
+  return times;
+}
+
+export function environmentAt(simSeconds: number, visibilityInput: number) {
+  const phase = simSeconds / 1_080;
+  const elevation = 0.89 + 0.08 * Math.cos(phase);
+  const azimuth = 0.54 + phase * 0.22;
+  const horizontal = Math.cos(elevation);
+  const shadow = simSeconds >= 720 && simSeconds < 800 ? 0.44 : 1;
+  return {
+    visibility: Math.min(1, Math.max(0, visibilityInput * shadow)),
+    direction: { x: horizontal * Math.sin(azimuth), y: Math.sin(elevation), z: horizontal * Math.cos(azimuth) },
+    groundKelvin: 265,
+    skyKelvin: 3,
+  };
+}

@@ -1,0 +1,80 @@
+import type { Cell, RobotRole } from "../../contracts/src/index";
+import { ROBOTS } from "../../contracts/src/index";
+import { GRID_SIZE } from "./scenario";
+import type { WorldState } from "./state";
+
+const directions: readonly Cell[] = [{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }];
+
+export function cellKey(cell: Cell): number {
+  return cell.z * GRID_SIZE + cell.x;
+}
+
+export function sameCell(a: Cell, b: Cell): boolean {
+  return a.x === b.x && a.z === b.z;
+}
+
+export function distance(a: Cell, b: Cell): number {
+  return Math.abs(a.x - b.x) + Math.abs(a.z - b.z);
+}
+
+export function reservedRoadCells(world: WorldState, role: RobotRole): Set<number> {
+  const reserved = new Set<number>();
+  for (const otherRole of ROBOTS) {
+    if (otherRole === role) continue;
+    const rover = world.rovers[otherRole];
+    reserved.add(cellKey(rover.cell));
+    if (rover.nextCell) reserved.add(cellKey(rover.nextCell));
+  }
+  return reserved;
+}
+
+export function roadIsClosed(world: WorldState, cell: Cell): boolean {
+  return world.closedRoads.some((closed) => sameCell(closed, cell));
+}
+
+interface SearchNode {
+  cell: Cell;
+  parent: SearchNode | null;
+  steps: number;
+  score: number;
+}
+
+function tracePath(node: SearchNode): Cell[] {
+  const reverse: Cell[] = [];
+  let current = node;
+  while (current.parent) {
+    reverse.push(current.cell);
+    current = current.parent;
+  }
+  return reverse.reverse();
+}
+
+export function findPath(world: WorldState, origin: Cell, target: Cell, reserved: ReadonlySet<number>): Cell[] | null {
+  const allowed = new Set(world.roads.map(cellKey));
+  for (const closed of world.closedRoads) allowed.delete(cellKey(closed));
+  for (const key of reserved) allowed.delete(key);
+
+  const ports = directions.map(({ x, z }) => ({ x: target.x + x, z: target.z + z }))
+    .filter((cell) => allowed.has(cellKey(cell)));
+  if (ports.length === 0) return null;
+
+  const heuristic = (cell: Cell) => Math.min(...ports.map((port) => distance(cell, port)));
+  const open: SearchNode[] = [{ cell: origin, parent: null, steps: 0, score: heuristic(origin) }];
+  const best = new Map<number, number>([[cellKey(origin), 0]]);
+  while (open.length > 0) {
+    open.sort((first, second) => first.score - second.score || second.steps - first.steps || cellKey(first.cell) - cellKey(second.cell));
+    const current = open.shift()!;
+    if (best.get(cellKey(current.cell)) !== current.steps) continue;
+    if (ports.some((port) => sameCell(port, current.cell))) return tracePath(current);
+
+    for (const { x, z } of directions) {
+      const cell = { x: current.cell.x + x, z: current.cell.z + z };
+      const key = cellKey(cell);
+      const steps = current.steps + 1;
+      if (!allowed.has(key) || steps >= (best.get(key) ?? Infinity)) continue;
+      best.set(key, steps);
+      open.push({ cell, parent: current, steps, score: steps + heuristic(cell) });
+    }
+  }
+  return null;
+}
