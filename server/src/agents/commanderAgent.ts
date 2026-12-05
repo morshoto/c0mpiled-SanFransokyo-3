@@ -300,17 +300,27 @@ export class CommanderAgent {
             "add_operator_constraint",
             { type, value, note: note ?? "" },
             () => {
-              const created = input.actions.addConstraint({
-                type,
-                value,
-                note: note ?? "",
-                created_by: "COMMANDER_AGENT",
-              } as CreateConstraintInput);
-              return {
-                ok: true,
-                summary: `Added constraint ${created.type}=${String(created.value)}`,
-                result: created,
-              };
+              try {
+                const created = input.actions.addConstraint({
+                  type,
+                  value,
+                  note: note ?? "",
+                  created_by: "COMMANDER_AGENT",
+                } as CreateConstraintInput);
+                return {
+                  ok: true,
+                  summary: `Added constraint ${created.type}=${String(created.value)}`,
+                  result: created,
+                };
+              } catch (err) {
+                const message =
+                  err instanceof Error ? err.message : "Invalid constraint value";
+                return {
+                  ok: false,
+                  summary: `Constraint rejected: ${message}`,
+                  result: { error: message },
+                };
+              }
             }
           ),
       }),
