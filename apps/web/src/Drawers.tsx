@@ -7,7 +7,13 @@ import { AiReadouts } from "./Dashboard.tsx";
 import { graphicsLabel, Readouts, TraceLog } from "./World.tsx";
 import type { GraphicsState } from "./world-scene.ts";
 
-function Drawer({ name, description, close, children }: { name: string; description: string; close: () => void; children: ReactNode }) {
+function Drawer({ name, description, close, children, factory = false }: {
+  name: string;
+  description: string;
+  close: () => void;
+  children: ReactNode;
+  factory?: boolean;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -20,14 +26,14 @@ function Drawer({ name, description, close, children }: { name: string; descript
   }, []);
 
   return (
-    <dialog className="drawer" ref={ref} aria-labelledby="drawer-title"
+    <dialog className={factory ? "drawer factory-drawer" : "drawer"} ref={ref} aria-labelledby="drawer-title"
       onCancel={(event) => { event.preventDefault(); close(); }} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
       <div className="drawer-shell">
         <header className="drawer-heading">
           <div><h2 id="drawer-title">{name}</h2><p>{description}</p></div>
           <button className="icon-button" type="button" aria-label={`Close ${name}`} onClick={close}>×</button>
         </header>
-        <div className="drawer-scroll">{children}</div>
+        <div className={factory ? "drawer-scroll factory-layout" : "drawer-scroll"}>{children}</div>
       </div>
     </dialog>
   );
@@ -45,6 +51,7 @@ function DrawerSection({ title, children, label }: { title: string; children: Re
 const stepColors: Record<StepStatus, string> = {
   pending: "", ready: "warn", claimed: "warn", running: "warn", completed: "good", blocked: "alert", failed: "alert",
 };
+const issuePhases: PlanArtifact["phase"][] = ["REVISION_REQUIRED", "STALE", "SAFE_HOLD", "FAILED"];
 
 function StepRow({ step, artifact }: { step: RecoveryStep; artifact: PlanArtifact }) {
   const status = artifact.steps[step.id] ?? "pending";
@@ -73,19 +80,23 @@ function Differences({ artifact, versions }: { artifact: PlanArtifact; versions:
   const removed = previous.steps.filter((step) => !next.has(step.id));
   return (
     <>
-      <Readouts rows={[
-        ["Versions", `v${previous.version} → v${artifact.plan.version}`],
-        ["Added", added.map((step) => step.id).join(", ") || "None"],
-        ["Changed", changed.map((step) => step.id).join(", ") || "None"],
-        ["Removed", removed.map((step) => step.id).join(", ") || "None"],
-        ["Earlier outcome", titleCase(previous.phase.toLowerCase())],
-      ]} />
-      {previous.reason && <p className="formula">{previous.reason}</p>}
+      <div className="factory-list" role="region" aria-label="Version difference readouts" tabIndex={0}>
+        <Readouts rows={[
+          ["Versions", `v${previous.version} → v${artifact.plan.version}`],
+          ["Added", added.map((step) => step.id).join(", ") || "None"],
+          ["Changed", changed.map((step) => step.id).join(", ") || "None"],
+          ["Removed", removed.map((step) => step.id).join(", ") || "None"],
+          ["Earlier outcome", titleCase(previous.phase.toLowerCase())],
+        ]} />
+        {previous.reason && <p className="formula">{previous.reason}</p>}
+      </div>
       <details className="artifact-details"><summary>Previous version hashes and steps</summary>
-        {versions.map((entry) => <div className="historical-version" key={entry.hash}>
-          <strong>v{entry.version} · {titleCase(entry.phase.toLowerCase())}</strong><code>{entry.hash}</code>
-          <pre>{JSON.stringify(entry.steps, null, 2)}</pre>
-        </div>)}
+        <ul className="factory-artifacts factory-list" aria-label="Previous versions" tabIndex={0}>
+          {versions.map((entry) => <li className="historical-version" key={entry.hash}>
+            <strong>v{entry.version} · {titleCase(entry.phase.toLowerCase())}</strong><code>{entry.hash}</code>
+            <pre>{JSON.stringify(entry.steps, null, 2)}</pre>
+          </li>)}
+        </ul>
       </details>
     </>
   );
@@ -101,88 +112,121 @@ function TestDetails({ report, reportHash }: { report: TestReport | null; report
         ["Snapshot hash", <code>{report.snapshotHash}</code>], ["Tested runbook", <code>{report.planHash}</code>],
         ["Engine version", <code>{report.engineVersion}</code>],
       ]} />
-      <div className="test-list">
+      <ul className="factory-artifacts factory-list" aria-label="Test scenarios" tabIndex={0}>
         {report.scenarios.map((scenario) => (
-          <details className="artifact-details test-detail" key={scenario.name}>
-            <summary><span>{scenario.name}</span><span className={scenario.safe ? "text-good" : "text-alert"}>{scenario.safe ? "Safe" : "Unsafe"}</span></summary>
-            <Readouts rows={[
-              ["Recovery target", scenario.recovered ? "Met" : "Unmet"],
-              ["Simulated duration", `${one(scenario.simSeconds)} s`], ["Parts cost", usd(scenario.costUsd)],
-            ]} />
-            {scenario.assertions.length > 0 && <ul className="observation-list">{scenario.assertions.map((assertion, index) => <li key={index}>{assertion}</li>)}</ul>}
-          </details>
+          <li key={scenario.name}>
+            <details className="artifact-details test-detail">
+              <summary><span>{scenario.name}</span><span className={scenario.safe ? "text-good" : "text-alert"}>{scenario.safe ? "Safe" : "Unsafe"}</span></summary>
+              <Readouts rows={[
+                ["Recovery target", scenario.recovered ? "Met" : "Unmet"],
+                ["Simulated duration", `${one(scenario.simSeconds)} s`], ["Parts cost", usd(scenario.costUsd)],
+              ]} />
+              {scenario.assertions.length > 0 && <ul className="observation-list">{scenario.assertions.map((assertion, index) => <li key={index}>{assertion}</li>)}</ul>}
+            </details>
+          </li>
         ))}
-      </div>
+      </ul>
     </>
   );
 }
 
-function Runbook({ artifact, frame }: { artifact: PlanArtifact; frame: Frame }) {
-  const { plan, hash, approval } = artifact;
-  const problem = ["REVISION_REQUIRED", "STALE", "SAFE_HOLD", "FAILED"].includes(artifact.phase);
+function Runbook({ artifact }: { artifact: PlanArtifact }) {
+  const { plan, hash } = artifact;
+  const problem = issuePhases.includes(artifact.phase);
   return (
-    <>
-      <DrawerSection title={`Runbook v${plan.version}`} label={`Tick ${plan.basedOnTick}`}>
-        <div className={`runbook-phase ${problem ? "alert" : artifact.phase === "RECOVERED" ? "good" : "warn"}`}><i className="status-dot" />{titleCase(artifact.phase.toLowerCase())}</div>
-        {artifact.reason && <p className={problem ? "formula text-alert" : "formula"}>{artifact.reason}</p>}
+    <DrawerSection title={`Runbook v${plan.version}`} label={`Tick ${plan.basedOnTick}`}>
+      <div className={`runbook-phase ${problem ? "alert" : artifact.phase === "RECOVERED" ? "good" : "warn"}`}><i className="status-dot" />{titleCase(artifact.phase.toLowerCase())}</div>
+      <Readouts rows={[
+        ["Author", artifact.author], ["Plan hash", <code>{hash}</code>], ["Incident", <code>{plan.incidentId}</code>],
+        ["Recovery target", `${pct(plan.goal.serviceFraction)} of ${integer(plan.goal.baselineDemand)} units for ${one(plan.goal.stableForSeconds)} s`],
+        ["Parts budget", usd(plan.limits.maxPartsCostUsd)],
+        ["Simulation deadline", elapsed(plan.limits.expiresAtSimTime)],
+      ]} />
+      <ul className="factory-artifacts factory-list" aria-label="Runbook artifacts" tabIndex={0}>
+        {artifact.reason && <li><p className={problem ? "formula text-alert" : "formula"}>{artifact.reason}</p></li>}
+        <li><details className="artifact-details"><summary>Full runbook JSON</summary><pre>{JSON.stringify(plan, null, 2)}</pre></details></li>
+      </ul>
+    </DrawerSection>
+  );
+}
+
+function IndependentReview({ artifact }: { artifact: PlanArtifact }) {
+  const { approval } = artifact;
+  const problem = issuePhases.includes(artifact.phase);
+  return (
+    <DrawerSection title="Independent review">
+      {approval ? <>
         <Readouts rows={[
-          ["Author", artifact.author], ["Plan hash", <code>{hash}</code>], ["Incident", <code>{plan.incidentId}</code>],
-          ["Recovery target", `${pct(plan.goal.serviceFraction)} of ${integer(plan.goal.baselineDemand)} units for ${one(plan.goal.stableForSeconds)} s`],
-          ["Parts budget", usd(plan.limits.maxPartsCostUsd)],
-          ["Simulation deadline", elapsed(plan.limits.expiresAtSimTime)],
+          ["Reviewer", approval.reviewer], ["Author", approval.author], ["Approved at", approval.approvedAt],
+          ["Plan hash", <code>{approval.planHash}</code>], ["Report hash", <code>{approval.reportHash}</code>],
         ]} />
-        <details className="artifact-details"><summary>Full runbook JSON</summary><pre>{JSON.stringify(plan, null, 2)}</pre></details>
-      </DrawerSection>
-      <DrawerSection title="Version changes"><Differences artifact={artifact} versions={frame.previousPlans} /></DrawerSection>
-      <DrawerSection title="Simulation tests"><TestDetails report={artifact.report} reportHash={artifact.reportHash} /></DrawerSection>
-      <DrawerSection title="Independent review">
-        {approval ? <>
-          <Readouts rows={[
-            ["Reviewer", approval.reviewer], ["Author", approval.author], ["Approved at", approval.approvedAt],
-            ["Plan hash", <code>{approval.planHash}</code>], ["Report hash", <code>{approval.reportHash}</code>],
-          ]} />
-          <blockquote className="review-reason">{approval.reason}</blockquote>
-        </> : <p className="empty-copy">{problem && artifact.reason ? artifact.reason : "This version has no approval on record."}</p>}
-      </DrawerSection>
-      <DrawerSection title="Execution steps" label={`${plan.steps.filter((step) => artifact.steps[step.id] === "completed").length} / ${plan.steps.length} complete`}>
-        <ol className="runbook-steps">{plan.steps.map((step) => <StepRow key={step.id} step={step} artifact={artifact} />)}</ol>
-      </DrawerSection>
-    </>
+        <ul className="factory-artifacts factory-list" aria-label="Review rationale" tabIndex={0}>
+          <li><blockquote className="review-reason">{approval.reason}</blockquote></li>
+        </ul>
+      </> : problem && artifact.reason ? (
+        <ul className="factory-artifacts factory-list" aria-label="Runbook issue" tabIndex={0}>
+          <li><p className="empty-copy">{artifact.reason}</p></li>
+        </ul>
+      ) : <p className="empty-copy">This version has no approval on record.</p>}
+    </DrawerSection>
   );
 }
 
 export function FactoryDrawer({ frame, close }: { frame: Frame | null; close: () => void }) {
   const incident = frame?.world.incident;
   const evidence = frame?.evidence;
+  const artifact = frame?.plan;
   const facility = frame?.world.facilities.find((asset) => asset.id === incident?.targetId);
   const mode = frame?.mode;
   const description = mode === "LIVE AI" ? "Managed Agents runbooks and independent review" :
     mode === "REPLAY" ? "Recorded recovery evidence" : mode === "RULES" ? "Deterministic runbooks, tests and review" : "Runbooks, tests and review";
   return (
-    <Drawer name="Software Factory" description={description} close={close}>
-      <DrawerSection title="Incident and evidence" label={mode}>
-        {incident ? <>
-          <Readouts rows={[
+    <Drawer name="Software Factory" description={description} close={close} factory>
+      <div className="factory-column">
+        <DrawerSection title="Incident and evidence" label={mode}>
+          {incident ? <Readouts rows={[
             ["Target", facility ? `${facility.label} · ${facility.id}` : incident.targetId],
             ["First detected", elapsed(incident.detectedTick * TICK_SECONDS)], ["State", titleCase(incident.status)],
             ["Baseline demand", `${integer(incident.baselineDemand)} units`],
-          ]} />
-          {incident.observations.length > 0 && <ul className="observation-list">{incident.observations.map((observation, index) => <li key={index}>{observation}</li>)}</ul>}
-        </> : <p className="empty-copy">{frame ? "No incident evidence in this run." : "Waiting for a world snapshot."}</p>}
-        {evidence && <details className="artifact-details" open>
-          <summary>Decisions assessment</summary>
-          <Readouts rows={[
-            ["Status", titleCase(evidence.status)], ["Incident", evidence.incidentId], ["Observation tick", integer(evidence.observationTick)],
-            ["Classification", titleCase(evidence.category)], ["Inspection probability", available(evidence.inspectionProbability, pct)],
-            ["Priority score", available(evidence.priorityScore, one)], ["Model confidence", available(evidence.confidence, pct)],
-            ["Request ID", evidence.requestId ? <code>{evidence.requestId}</code> : "Unavailable"],
-          ]} />
-          {evidence.reason && <p className="formula">{evidence.reason}</p>}
-        </details>}
-        {incident && !evidence && <p className="formula">{mode === "RULES" ? "Rules mode evaluates observations locally." : "No Decisions assessment is available for this incident."}</p>}
-      </DrawerSection>
-      {frame?.plan ? <Runbook artifact={frame.plan} frame={frame} /> : <DrawerSection title="Runbook"><p className="empty-copy">No runbook has been produced in this run.</p></DrawerSection>}
-      <DrawerSection title="Factory activity"><TraceLog entries={frame?.trace.filter((item) => ["factory", "agent", "decision"].includes(item.kind)) ?? []} limit={12} /></DrawerSection>
+          ]} /> : <p className="empty-copy">{frame ? "No incident evidence in this run." : "Waiting for a world snapshot."}</p>}
+          {evidence && <details className="artifact-details" open>
+            <summary>Decisions assessment</summary>
+            <Readouts rows={[
+              ["Status", titleCase(evidence.status)], ["Incident", evidence.incidentId], ["Observation tick", integer(evidence.observationTick)],
+              ["Classification", titleCase(evidence.category)], ["Inspection probability", available(evidence.inspectionProbability, pct)],
+              ["Priority score", available(evidence.priorityScore, one)], ["Model confidence", available(evidence.confidence, pct)],
+              ["Request ID", evidence.requestId ? <code>{evidence.requestId}</code> : "Unavailable"],
+            ]} />
+            {evidence.reason && <p className="formula">{evidence.reason}</p>}
+          </details>}
+          {incident && incident.observations.length > 0 && <ul className="observation-list factory-list" aria-label="Incident observations" tabIndex={0}>
+            {incident.observations.map((observation, index) => <li key={index}>{observation}</li>)}
+          </ul>}
+          {incident && !evidence && <p className="formula">{mode === "RULES" ? "Rules mode evaluates observations locally." : "No Decisions assessment is available for this incident."}</p>}
+        </DrawerSection>
+      </div>
+      <div className="factory-column">
+        {frame && artifact ? <>
+          <Runbook artifact={artifact} />
+          <DrawerSection title="Version changes"><Differences artifact={artifact} versions={frame.previousPlans} /></DrawerSection>
+        </> : <DrawerSection title="Runbook"><p className="empty-copy">No runbook has been produced in this run.</p></DrawerSection>}
+      </div>
+      {artifact && <div className="factory-column">
+        <DrawerSection title="Simulation tests"><TestDetails report={artifact.report} reportHash={artifact.reportHash} /></DrawerSection>
+        <IndependentReview artifact={artifact} />
+      </div>}
+      <div className="factory-column factory-feed">
+        {artifact && <DrawerSection title="Execution steps" label={`${artifact.plan.steps.filter((step) => artifact.steps[step.id] === "completed").length} / ${artifact.plan.steps.length} complete`}>
+          <ol className="runbook-steps factory-list" aria-label="Execution step list" tabIndex={0}>
+            {artifact.plan.steps.map((step) => <StepRow key={step.id} step={step} artifact={artifact} />)}
+          </ol>
+        </DrawerSection>}
+        <DrawerSection title="Factory activity">
+          <div className="factory-list" role="region" aria-label="Factory activity log" tabIndex={0}>
+            <TraceLog entries={frame?.trace.filter((item) => ["factory", "agent", "decision"].includes(item.kind)) ?? []} limit={12} />
+          </div>
+        </DrawerSection>
+      </div>
     </Drawer>
   );
 }

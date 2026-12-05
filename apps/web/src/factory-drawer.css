@@ -1,0 +1,107 @@
+.factory-artifacts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+@media (min-width: 1121px) and (min-height: 700px) {
+  .drawer.factory-drawer {
+    inset: 0;
+    width: 100%;
+    border: 0;
+    overflow: clip;
+  }
+
+  .factory-drawer .drawer-heading {
+    padding: 12px clamp(12px, 1.25vw, 24px);
+  }
+
+  .factory-drawer .factory-layout {
+    --factory-gap: clamp(10px, 1vw, 18px);
+    display: grid;
+    flex: 1 1 auto;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: var(--factory-gap);
+    min-block-size: 0;
+    padding: var(--factory-gap) clamp(12px, 1.25vw, 24px);
+    overflow: clip;
+  }
+
+  .factory-column {
+    display: flex;
+    flex-direction: column;
+    gap: var(--factory-gap);
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .factory-drawer .factory-layout:has(> :nth-child(4)) {
+    grid-template-columns: minmax(0, .9fr) minmax(0, 1fr) minmax(0, 1.22fr) minmax(0, 1fr);
+  }
+
+  .factory-drawer .drawer-section {
+    display: flex;
+    flex-direction: column;
+    min-block-size: 0;
+    margin: 0;
+  }
+
+  .factory-drawer .drawer-section > :not(.factory-list) {
+    flex-shrink: 0;
+  }
+
+  .factory-drawer .drawer-section .panel-heading {
+    min-height: 38px;
+  }
+
+  .factory-drawer .drawer-section .readouts > div {
+    padding-block: 3px;
+    align-items: start;
+    line-height: 1.3;
+  }
+
+  .factory-drawer .factory-list {
+    min-block-size: 0;
+    max-block-size: 15dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    overflow-wrap: anywhere;
+  }
+
+  .factory-drawer .factory-list:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .factory-drawer .observation-list.factory-list {
+    max-block-size: 28dvh;
+  }
+
+  .factory-drawer .test-detail {
+    margin-top: 5px;
+    padding: 4px 6px;
+  }
+
+  .factory-drawer .factory-feed .drawer-section {
+    flex: 1 1 0;
+    min-block-size: 0;
+  }
+
+  .factory-drawer .factory-feed .factory-list {
+    flex: 1 1 auto;
+    max-block-size: none;
+  }
+
+  .factory-drawer .artifact-details pre {
+    max-block-size: none;
+    overflow: visible;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .factory-drawer .review-reason {
+    overflow-wrap: anywhere;
+  }
+}

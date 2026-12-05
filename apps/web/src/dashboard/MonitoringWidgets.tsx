@@ -305,7 +305,7 @@ export function AlertPoliciesWidget({
         </div>
       </div>
 
-      <div className="cm-table-wrap">
+      <div className="cm-table-wrap" role="region" aria-label="Alert policy list" tabIndex={0}>
         <table className="cm-table">
           <thead>
             <tr>
@@ -507,7 +507,7 @@ export function ResourceInventoryWidget({
         </div>
       </div>
 
-      <div className="cm-table-wrap">
+      <div className="cm-table-wrap" role="region" aria-label="Resource inventory list" tabIndex={0}>
         <table className="cm-table">
           <thead>
             <tr>
@@ -736,7 +736,7 @@ export function MissionWorkloadsWidget({ contracts }: { contracts: MissionContra
         <span className="technical">2.6s Earth RTT · local edge required</span>
       </div>
 
-      <div className="cm-table-wrap">
+      <div className="cm-table-wrap" role="region" aria-label="Lunar mission list" tabIndex={0}>
         <table className="cm-table">
           <thead>
             <tr>

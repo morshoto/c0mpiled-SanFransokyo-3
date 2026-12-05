@@ -244,6 +244,7 @@ function App() {
   const [selection, select] = useState<Selection | null>(null);
   const [focusSeq, setFocusSeq] = useState(0);
   const retryGraphics = () => setAttempt((value) => value + 1);
+  const completeIntro = useCallback(() => setShowIntro(false), []);
   const replayIntro = useCallback(() => {
     showDrawer(null);
     setIntroRun((value) => value + 1);
@@ -308,9 +309,9 @@ function App() {
         openFactory={() => showDrawer("factory")}
         openDiagnostics={() => showDrawer("diagnostics")}
       />
-      <main className={`app-main${page === "world" ? " is-world" : ""}`} id="workspace">
+      <main className={`app-main ${page === "world" ? "is-world" : "is-dashboard"}`} id="workspace">
         {page === "dashboard" && (
-          <>
+          <div className="dashboard-header">
             <div className="workspace-heading">
               <div>
                 <h1>Operations dashboard</h1>
@@ -330,7 +331,7 @@ function App() {
                 startReplay={() => void telemetry.apply({ action: "start", mode: "REPLAY" })}
               />
             )}
-          </>
+          </div>
         )}
 
         <World
@@ -374,7 +375,7 @@ function App() {
           close={() => showDrawer(null)}
         />
       )}
-      {showIntro && <IntroBriefing key={introRun} onComplete={() => setShowIntro(false)} />}
+      {showIntro && <IntroBriefing key={introRun} onComplete={completeIntro} />}
     </>
   );
 }

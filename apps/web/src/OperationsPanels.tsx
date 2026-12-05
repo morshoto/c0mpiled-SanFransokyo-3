@@ -208,10 +208,10 @@ export function RoverFleetCard({
   );
 }
 
-export function TraceLog({ entries, limit = 8 }: { entries: TraceEntry[]; limit?: number }) {
+export function TraceLog({ entries, limit = 8, label }: { entries: TraceEntry[]; limit?: number; label?: string }) {
   if (!entries.length) return <p className="empty-copy">Activity will appear as the simulation reports events.</p>;
   return (
-    <ol className="trace-log">
+    <ol className="trace-log" aria-label={label} tabIndex={label ? 0 : undefined}>
       {entries.slice(-limit).reverse().map((entry) => (
         <li key={entry.id}>
           <time className="technical">{elapsed(entry.tick * TICK_SECONDS)}</time>

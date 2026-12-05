@@ -33,6 +33,19 @@ import {
 
 export type DashboardSection = "overview" | "metrics" | "alerts" | "infrastructure" | "logs";
 
+const overviewViews = [
+  ["health", "Health & operations"],
+  ["business", "Business & recovery"],
+  ["missions", "Missions & activity"],
+] as const;
+type OverviewView = (typeof overviewViews)[number][0];
+type DashboardView = DashboardSection | OverviewView;
+type ChartId = "compute" | "thermal" | "power" | "fulfillment" | "battery" | "revenue";
+const overviewMetrics = [
+  ["Compute & thermal", "compute", "thermal"],
+  ["Power & revenue", "power", "revenue"],
+] as const;
+
 const computeSeries: ChartSeries[] = [
   { id: "served", label: "Served", color: "#8bd6b4", value: (metrics) => metrics.served, signal: { lag: 2.5, noise: 0.015 } },
   { id: "demand", label: "Demand", color: "#dfae78", value: (metrics) => metrics.demand, dashed: true, signal: { lag: 1, noise: 0.02 } },
@@ -203,9 +216,13 @@ export function Dashboard({
   openFactory: () => void;
 }) {
   const [windowSec, setWindowSec] = useState<TimeWindow>("all");
+  const [overviewView, setOverviewView] = useState<OverviewView>("health");
+  const [overviewMetric, setOverviewMetric] = useState(0);
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [pinnedTime, setPinnedTime] = useState<number | null>(null);
-  const [expandedChart, setExpandedChart] = useState<string | null>(null);
+  const [chartFocus, setChartFocus] = useState<{ view: DashboardView; id: ChartId } | null>(null);
+  const view = section === "overview" ? overviewView : section;
+  const expandedChart = chartFocus?.view === view ? chartFocus.id : null;
 
   const windowHistory = useMemo(
     () => (frame ? filterHistoryByWindow(frame.history, windowSec) : []),
@@ -237,7 +254,12 @@ export function Dashboard({
   const firingCount = policies.filter((p) => p.severity === "firing").length;
   const fulfillmentRatio = metrics.demand > 0 ? metrics.served / metrics.demand : 1;
 
-  const toggleExpand = (id: string) => setExpandedChart((prev) => (prev === id ? null : id));
+  const toggleExpand = (id: ChartId) => setChartFocus(expandedChart === id ? null : { view, id });
+
+  const navigateTo = (next: DashboardSection) => {
+    setChartFocus(null);
+    setSection(next);
+  };
 
   const sharedChartProps = {
     history: windowHistory,
@@ -248,7 +270,7 @@ export function Dashboard({
     onPinTime: setPinnedTime,
   };
 
-  const renderChart = (id: "compute" | "thermal" | "power" | "fulfillment" | "battery" | "revenue", detailed = false) => {
+  const renderChart = (id: ChartId, detailed = false) => {
     switch (id) {
       case "compute":
         return (
@@ -372,7 +394,7 @@ export function Dashboard({
               role="tab"
               aria-selected={section === key}
               className="cm-tab"
-              onClick={() => setSection(key)}
+              onClick={() => navigateTo(key)}
             >
               <span>{label}</span>
               {key === "alerts" && firingCount > 0 && (
@@ -409,15 +431,25 @@ export function Dashboard({
       </div>
 
       {section === "overview" && (
-        <div className="cm-stack">
-          <SectionGroup title="Service health" subtitle="Delivery, SLO compliance, and operating envelopes">
+        <div className="cm-overview-views cm-filter-bar" role="group" aria-label="Overview view">
+          {overviewViews.map(([key, label]) => (
+            <button key={key} type="button" className="cm-filter-btn" aria-pressed={overviewView === key}
+              onClick={() => { setChartFocus(null); setOverviewView(key); }}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {view === "health" && (
+        <div className="cm-stack cm-stack-health">
+          <SectionGroup title="Service health">
             <SloAndGaugesStrip frame={frame} slo={slo} />
           </SectionGroup>
 
           <SectionGroup
             title="Field operations"
-            subtitle="Active recovery, autonomous crew, and runbook access"
-            action={<button type="button" className="text-button" onClick={() => setSection("infrastructure")}>Inspect assets →</button>}
+            action={<button type="button" className="text-button" onClick={() => navigateTo("infrastructure")}>Inspect assets →</button>}
           >
             <div className="cm-two-col">
               <RecoveryOperationsCard frame={frame} openFactory={openFactory} locateInWorld={locateInWorld} />
@@ -425,24 +457,37 @@ export function Dashboard({
                 frame={frame}
                 selection={selection}
                 select={select}
-                onInspectRover={() => setSection("infrastructure")}
+                onInspectRover={() => navigateTo("infrastructure")}
               />
             </div>
           </SectionGroup>
 
           <SectionGroup
             title="Key metrics"
-            subtitle="Hover to sync crosshair · click to pin timestamp"
-            action={<button type="button" className="text-button" onClick={() => setSection("metrics")}>All 6 metrics →</button>}
+            action={<button type="button" className="text-button" onClick={() => navigateTo("metrics")}>All 6 metrics →</button>}
           >
-            <div className="cm-charts-grid">
-              {renderChart("compute")}
-              {renderChart("thermal")}
-              {renderChart("power")}
-              {renderChart("revenue")}
+            <div className="cm-overview-charts">
+              <div className="cm-metric-pair-control cm-overview-views cm-filter-bar" role="group" aria-label="Key metrics">
+                {overviewMetrics.map(([label], index) => (
+                  <button key={label} type="button" className="cm-filter-btn" aria-pressed={overviewMetric === index}
+                    onClick={() => { setChartFocus(null); setOverviewMetric(index); }}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {overviewMetrics.map(([label, first, second], index) => (
+                <div key={label} className={`cm-charts-grid cm-metric-pair${overviewMetric === index ? "" : " is-inactive"}`}>
+                  {renderChart(first)}
+                  {renderChart(second)}
+                </div>
+              ))}
             </div>
           </SectionGroup>
+        </div>
+      )}
 
+      {view === "business" && (
+        <div className="cm-stack cm-stack-business">
           <SectionGroup title="Operations & business" subtitle="Financial ledger, FRU payback, recovery state, and AI runtime">
             <div className="cm-three-col">
               <BusinessLedgerCard frame={frame} />
@@ -450,30 +495,29 @@ export function Dashboard({
               <ServiceAndAiCard frame={frame} showDiagnostics={showDiagnostics} />
             </div>
           </SectionGroup>
+        </div>
+      )}
 
-          {frame.world.contracts && frame.world.contracts.length > 0 && (
-            <SectionGroup
-              title="Lunar edge missions"
-              subtitle="Surface & deep-space workloads that cannot run on Earth cloud due to 2.6s RTT and downlink limits"
-            >
-              <MissionWorkloadsWidget contracts={frame.world.contracts} />
-            </SectionGroup>
-          )}
+      {view === "missions" && (
+        <div className="cm-stack cm-stack-missions">
+          <SectionGroup title="Lunar edge missions">
+            <MissionWorkloadsWidget contracts={frame.world.contracts ?? []} />
+          </SectionGroup>
 
           <SectionGroup
             title="Mission activity"
             subtitle="Recent simulation events"
-            action={<button type="button" className="text-button" onClick={() => setSection("logs")}>Open Logs Explorer →</button>}
+            action={<button type="button" className="text-button" onClick={() => navigateTo("logs")}>Open Logs Explorer →</button>}
           >
             <section className="panel activity-panel" aria-label="Mission activity">
-              <TraceLog entries={frame.trace} limit={6} />
+              <TraceLog entries={frame.trace} limit={6} label="Recent mission events" />
             </section>
           </SectionGroup>
         </div>
       )}
 
       {section === "metrics" && (
-        <div className="cm-stack">
+        <div className="cm-stack cm-stack-metrics">
           <SectionGroup title="Metrics Explorer" subtitle={`${windowHistory.length} samples in window · click legend rows to isolate series`}>
             <div className="cm-charts-grid">
               {renderChart("compute", true)}
@@ -488,7 +532,7 @@ export function Dashboard({
       )}
 
       {section === "alerts" && (
-        <div className="cm-stack">
+        <div className="cm-stack cm-stack-alerts">
           <SectionGroup title="Service level objectives">
             <SloAndGaugesStrip frame={frame} slo={slo} />
           </SectionGroup>
@@ -518,7 +562,7 @@ export function Dashboard({
       )}
 
       {section === "infrastructure" && (
-        <div className="cm-stack">
+        <div className="cm-stack cm-stack-infrastructure">
           <SectionGroup
             title="Campus inventory & inspector"
             subtitle={`${frame.world.facilities.length} facilities · ${frame.world.rovers.length} rovers · click any row to inspect`}
@@ -544,7 +588,7 @@ export function Dashboard({
       )}
 
       {section === "logs" && (
-        <div className="cm-stack">
+        <div className="cm-stack cm-stack-logs">
           <SectionGroup title="Correlated metrics" subtitle="Click any log entry below to pin its timestamp">
             <div className="cm-charts-grid">
               {renderChart("compute")}

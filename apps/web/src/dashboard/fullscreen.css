@@ -1,0 +1,390 @@
+.cm-overview-views {
+  justify-self: start;
+  align-self: flex-start;
+  width: fit-content;
+}
+
+.cm-overview-charts {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 6px;
+  min-height: 0;
+}
+
+.cm-metric-pair.is-inactive {
+  display: none;
+}
+
+.cm-table-wrap:focus-visible,
+.is-dashboard .trace-log:focus-visible {
+  outline-offset: -3px;
+}
+
+@media (min-width: 1121px) and (min-height: 700px) {
+  #root:has(> .is-dashboard) {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100dvh;
+  }
+
+  .app-main.is-dashboard {
+    --dashboard-gap: clamp(8px, 1.3dvh, 16px);
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: var(--dashboard-gap);
+    min-height: 0;
+    padding-block: var(--dashboard-gap);
+  }
+
+  .is-dashboard .dashboard-header {
+    display: grid;
+    gap: var(--dashboard-gap);
+  }
+
+  .is-dashboard :is(.workspace-heading, .notice) {
+    margin-bottom: 0;
+  }
+
+  .is-dashboard .workspace-heading h1 {
+    font-size: clamp(1.7rem, 3.8dvh, 2.62rem);
+  }
+
+  .is-dashboard .workspace-heading p {
+    margin-top: 4px;
+  }
+
+  .is-dashboard .notice {
+    padding-block: 5px;
+  }
+
+  .is-dashboard .cm-console {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dashboard-gap);
+    min-height: 0;
+  }
+
+  .is-dashboard .cm-stack {
+    flex: 1;
+    gap: var(--dashboard-gap);
+    min-height: 0;
+  }
+
+  .is-dashboard .cm-section {
+    grid-template-rows: auto minmax(0, 1fr);
+    align-content: start;
+    gap: 4px;
+    min-height: 0;
+  }
+
+  .is-dashboard .cm-section.is-collapsed {
+    grid-template-rows: auto;
+  }
+
+  .is-dashboard .cm-section-body {
+    min-height: 0;
+  }
+
+  .is-dashboard .cm-section-header {
+    gap: 0 8px;
+  }
+
+  .is-dashboard .cm-section-toggle {
+    flex-wrap: wrap;
+    gap: 0 6px;
+    min-height: 24px;
+  }
+
+  .is-dashboard .cm-section-sub {
+    margin-left: 0;
+  }
+
+  .is-dashboard .cm-stack-health {
+    grid-template-columns: minmax(0, 2.4fr) minmax(325px, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .cm-stack-health > .cm-section:nth-child(2) {
+    grid-column: 2;
+    grid-row: 1 / -1;
+  }
+
+  .is-dashboard .cm-stack-health .cm-two-col {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    align-items: stretch;
+    gap: var(--dashboard-gap);
+    min-height: 0;
+  }
+
+  .is-dashboard .cm-kpi-strip {
+    gap: var(--dashboard-gap);
+  }
+
+  .is-dashboard .cm-kpi-card {
+    gap: 4px;
+    padding: clamp(5px, .8dvh, 10px) 10px;
+  }
+
+  .is-dashboard .cm-gauge-svg {
+    max-width: clamp(92px, 15dvh, 168px);
+  }
+
+  .is-dashboard .cm-slo-body {
+    gap: 3px;
+    padding-block: 0;
+  }
+
+  .is-dashboard .cm-slo-number {
+    font-size: clamp(1.36rem, 3.1dvh, 1.95rem);
+  }
+
+  .is-dashboard .cm-kpi-foot {
+    padding-top: 4px;
+  }
+
+  .is-dashboard .cm-stack-missions {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  }
+
+  .is-dashboard .cm-stack-alerts {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+
+  .is-dashboard .cm-stack-alerts:has(> .cm-section:last-child:not(.is-collapsed)) {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .cm-stack-alerts > .cm-section:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .is-dashboard .cm-stack-infrastructure {
+    grid-template-columns: minmax(0, 3.25fr) minmax(0, 1fr);
+  }
+
+  .is-dashboard .cm-infra-layout {
+    grid-template-columns: minmax(0, 2.25fr) minmax(250px, 1fr);
+    min-height: 0;
+  }
+
+  .is-dashboard .cm-infra-layout .asset-inspector {
+    position: static;
+  }
+
+  .is-dashboard .cm-stack-logs {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr);
+  }
+
+  .is-dashboard :is(.cm-two-col, .cm-three-col, .dashboard-operations, .cm-infra-layout) {
+    gap: var(--dashboard-gap);
+  }
+
+  .is-dashboard :is(.cm-stack-business, .cm-stack-alerts) :is(.cm-three-col, .dashboard-operations) {
+    align-items: start;
+  }
+
+  .is-dashboard .cm-charts-grid {
+    min-height: 0;
+    grid-auto-rows: minmax(0, 1fr);
+    gap: var(--dashboard-gap);
+  }
+
+  .is-dashboard .cm-stack-metrics .cm-charts-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .is-dashboard :is(.cm-stack-logs, .cm-stack-infrastructure) .cm-charts-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .is-dashboard .cm-chart-panel {
+    padding: clamp(6px, 1.1dvh, 12px) clamp(9px, .85vw, 16px);
+    gap: 3px;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .is-dashboard .cm-chart-head {
+    gap: 4px;
+  }
+
+  .is-dashboard .cm-chart-head-right {
+    gap: 4px;
+  }
+
+  .is-dashboard .cm-chart-panel :is(.cm-canvas-wrap, .chart-empty) {
+    flex: 1;
+    min-height: 0;
+    height: 0;
+    margin-top: 0;
+  }
+
+  .is-dashboard .cm-chart-panel > :is(.cm-chart-head, .cm-compact-legend, .cm-series-table) {
+    flex: 0 0 auto;
+  }
+
+  .is-dashboard .cm-history-chart {
+    height: 100%;
+  }
+
+  .is-dashboard .cm-compact-legend {
+    gap: 1px 8px;
+    padding-top: 3px;
+  }
+
+  .is-dashboard .cm-series-table {
+    gap: 0;
+    padding-top: 2px;
+  }
+
+  .is-dashboard .cm-series-row {
+    min-height: 20px;
+  }
+
+  .is-dashboard .cm-stack:has(.cm-chart-panel.is-expanded) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .is-dashboard .cm-stack:has(.cm-chart-panel.is-expanded) > .cm-section:not(:has(.cm-chart-panel.is-expanded)),
+  .is-dashboard .cm-charts-grid:has(.is-expanded) > .cm-chart-panel:not(.is-expanded),
+  .is-dashboard .cm-overview-charts:has(.is-expanded) > :not(:has(.is-expanded)) {
+    display: none;
+  }
+
+  .is-dashboard .cm-overview-charts:has(.is-expanded) {
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .is-dashboard .cm-metric-pair:has(.is-expanded) {
+    display: grid;
+  }
+
+  .is-dashboard .cm-charts-grid:has(.is-expanded) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .is-dashboard .cm-tooltip {
+    top: auto;
+    bottom: 0;
+  }
+
+  .is-dashboard .cm-table-panel {
+    display: flex;
+    flex-direction: column;
+    align-self: stretch;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+  }
+
+  .is-dashboard .cm-table-header {
+    flex: 0 0 auto;
+    padding: 7px 10px;
+    gap: 4px 8px;
+  }
+
+  .is-dashboard .cm-table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 4px 8px;
+  }
+
+  .is-dashboard .cm-table td {
+    padding: clamp(6px, .85dvh, 10px) 8px;
+  }
+
+  .cm-stack-alerts .cm-table th:not(:nth-child(2)),
+  .cm-stack-infrastructure .cm-table th:nth-child(n + 4) {
+    width: 1%;
+  }
+
+  .cm-stack-alerts .cm-table th:nth-child(3) {
+    width: 17%;
+  }
+
+  .cm-stack-infrastructure .cm-state-text {
+    white-space: normal;
+  }
+
+  .is-dashboard :is(.cm-table-wrap, .cm-log-list, .rover-list, .trace-log) {
+    min-height: 0;
+    max-height: none;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  .is-dashboard .activity-panel,
+  .is-dashboard .fleet-panel {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .is-dashboard .fleet-panel .panel-heading {
+    flex: 0 0 auto;
+  }
+
+  .is-dashboard .panel-heading {
+    min-height: 34px;
+  }
+
+  .is-dashboard .recovery-panel {
+    padding-bottom: 6px;
+  }
+
+  .is-dashboard .recovery-summary {
+    min-height: 0;
+    padding: 4px 6px;
+  }
+
+  .is-dashboard .critical-load {
+    padding-block: 4px;
+  }
+
+  .is-dashboard .role-strip {
+    margin-bottom: 4px;
+  }
+
+  .is-dashboard .role-strip > span {
+    padding-block: 3px;
+  }
+
+  .is-dashboard .factory-button {
+    min-height: 37px;
+    padding-block: 3px;
+  }
+
+  .is-dashboard .rover-entry {
+    min-height: 37px;
+    padding-block: 3px;
+  }
+
+  .is-dashboard .readouts > div {
+    padding-block: 4px;
+  }
+}
+
+@media (min-width: 1600px) and (min-height: 900px) {
+  #root:has(> .is-dashboard) .masthead-inner,
+  .app-main.is-dashboard {
+    width: min(100% - 64px, 1920px);
+  }
+}
+
+@media (min-width: 1600px) and (min-height: 1000px) {
+  .is-dashboard .cm-overview-charts:not(:has(.is-expanded)) {
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+
+  .is-dashboard .cm-metric-pair-control {
+    display: none;
+  }
+
+  .is-dashboard .cm-overview-charts:not(:has(.is-expanded)) .cm-metric-pair {
+    display: grid;
+  }
+}

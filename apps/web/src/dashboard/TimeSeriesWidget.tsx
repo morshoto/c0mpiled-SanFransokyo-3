@@ -95,9 +95,9 @@ function computeGeometry(
 
   const tickLabels = [0, 1 / 3, 2 / 3, 1].map((ratio) => axis(upper - (upper - lower) * ratio));
   const left = Math.max(38, ...tickLabels.map((tick) => context.measureText(tick).width + 12));
-  const top = 18;
+  const top = height < 100 ? 14 : 18;
   const right = width - 8;
-  const bottom = height - 22;
+  const bottom = height - (height < 100 ? 17 : 22);
   const start = history[0].time;
   const end = history[history.length - 1].time;
   const duration = Math.max(0.2, end - start);
@@ -134,6 +134,7 @@ function drawTimeSeries(
 
   const geo = computeGeometry(width, height, context, history, sampled, thresholds, axis, bounds);
   const { left, top, right, bottom, start, end, duration, lower, upper } = geo;
+  if (right <= left || bottom <= top) return null;
   const xAt = (time: number) => left + ((time - start) / duration) * (right - left);
   const yAt = (value: number) => bottom - ((value - lower) / Math.max(upper - lower, 1e-6)) * (bottom - top);
 
@@ -141,7 +142,8 @@ function drawTimeSeries(
   context.lineWidth = 1;
   context.textAlign = "right";
   context.textBaseline = "middle";
-  [0, 1 / 3, 2 / 3, 1].forEach((ratio) => {
+  const yTicks = bottom - top >= 48 ? [0, 1 / 3, 2 / 3, 1] : [0, 1];
+  yTicks.forEach((ratio) => {
     const val = upper - (upper - lower) * ratio;
     const y = Math.round(top + ratio * (bottom - top)) + 0.5;
     context.strokeStyle = ratio === 1 ? "#303d46" : "#212b32";
