@@ -113,6 +113,7 @@ export class OrbitFoundryOrchestrator {
     );
     this.pipeline = new SoftwareFactoryPipeline({
       adapter: this.recorderAdapter,
+      maxRevisions: 4,
       respectThoughtDelays: this.respectThoughtDelays,
       onEvent: (evt) => this.broadcast(evt),
     });
@@ -134,9 +135,12 @@ export class OrbitFoundryOrchestrator {
   }
 
   private broadcast(event: FactoryEvent): void {
-    this.eventBuffer.push(event);
-    if (this.eventBuffer.length > MAX_EVENT_BUFFER) {
-      this.eventBuffer.splice(0, this.eventBuffer.length - MAX_EVENT_BUFFER);
+    // Keep high-frequency world.tick out of timeline ring buffer so agent logs are never evicted
+    if (event.type !== "world.tick") {
+      this.eventBuffer.push(event);
+      if (this.eventBuffer.length > MAX_EVENT_BUFFER) {
+        this.eventBuffer.splice(0, this.eventBuffer.length - MAX_EVENT_BUFFER);
+      }
     }
     for (const sub of this.subscribers) {
       sub(event);
