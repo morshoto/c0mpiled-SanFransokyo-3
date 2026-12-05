@@ -1,0 +1,43 @@
+name: Build Cloudflare review bundle
+
+on:
+  push:
+    branches: ['**']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'morshoto/c0mpiled-SanFransokyo-3' && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run typecheck && npm test && node --test scripts/review-deploy.test.mjs
+      - name: Build the three Workers
+        run: |
+          npm run build
+          node --input-type=module <<'NODE'
+          import { copyFile, mkdir, writeFile } from 'node:fs/promises';
+          import { buildWorker } from './scripts/workers.mjs';
+          await mkdir('dist/review', { recursive: true });
+          await Promise.all([
+            copyFile('dist/cloudflare/web.js', 'dist/review/web.js'),
+            buildWorker('server', true).then(code => writeFile('dist/review/sim.js', code)),
+            buildWorker('validator', true).then(code => writeFile('dist/review/validator.js', code)),
+          ]);
+          NODE
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: orbit-review-bundle
+          path: dist/review/
+          if-no-files-found: error
+          retention-days: 7

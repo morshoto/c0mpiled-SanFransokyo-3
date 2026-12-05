@@ -37,6 +37,7 @@ To enable `LIVE AI`, provide a dedicated OpenAI project key with Managed Agents 
 ## Deployment shape
 
 The [Cloudflare Workers Free handoff guide](docs/cloudflare-free-handoff.md) covers account setup, deployment, secrets, and verification.
+The [review deployment workflow](docs/cloudflare-review-ci.md) publishes an isolated review URL for each pushed commit after its build passes.
 
 The app runs directly on Cloudflare Workers. The intended demo URL contains an unlisted path. Anyone with that link can operate the demo without signing in. The Worker rejects recognized search crawler user agents and sets robots.txt and noindex directives. The web Worker binds to the simulation Worker, whose SQLite Durable Object owns the city and issues one-use read-only stream tickets. The simulation Worker calls the isolated validator through a separate private binding.
 
