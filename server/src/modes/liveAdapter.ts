@@ -333,7 +333,7 @@ export class LiveAgentAdapter implements FactoryAgentAdapter {
     const out = await this.runner({
       agentName: "ORBIT_PLANNER",
       model: this.model,
-      instructions: `${AGENT_INSTRUCTIONS.PLANNER} You are performing ADAPTIVE REPLANNING mid-execution. Inspect live telemetry, exclude already-completed physical changes, and use SHED_NON_CRITICAL_LOAD, RECHARGE_BATTERY_BUFFER, or REROUTE_SPARE_PART when needed to overcome mid-execution faults.`,
+      instructions: `${AGENT_INSTRUCTIONS.PLANNER}\n\n${AGENT_INSTRUCTIONS.ADAPTIVE_REPLAN}`,
       tools: suite.planner.tools as LiveRunnerRequest<unknown>["tools"],
       prompt: JSON.stringify({
         mode: "ADAPTIVE_REPLAN",
