@@ -166,23 +166,24 @@ export class WorldScene {
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(15.5, -0.012, 15.5);
 
-    // Soft dust apron that blends the slab edge into the terrain.
+    // Subtle dust apron that grounds the campus into the lunar regolith without creating a hard perimeter.
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 256;
     const context = canvas.getContext("2d")!;
-    const gradient = context.createRadialGradient(128, 128, 70, 128, 128, 128);
-    gradient.addColorStop(0, "rgba(70,69,66,0.85)");
-    gradient.addColorStop(1, "rgba(70,69,66,0)");
+    const gradient = context.createRadialGradient(128, 128, 36, 128, 128, 128);
+    gradient.addColorStop(0, "rgba(44,44,42,0.34)");
+    gradient.addColorStop(0.65, "rgba(44,44,42,0.14)");
+    gradient.addColorStop(1, "rgba(44,44,42,0)");
     context.fillStyle = gradient;
     context.fillRect(0, 0, 256, 256);
     const dust = new THREE.CanvasTexture(canvas);
     dust.colorSpace = THREE.SRGBColorSpace;
     const apron = new THREE.Mesh(
-      new THREE.PlaneGeometry(58, 58),
+      new THREE.PlaneGeometry(54, 54),
       new THREE.MeshStandardMaterial({ map: dust, transparent: true, depthWrite: false, roughness: 1 }),
     );
     apron.rotation.x = -Math.PI / 2;
-    apron.position.set(15.5, -0.006, 15.5);
+    apron.position.set(15.5, -0.005, 15.5);
     this.terrain = [ground, apron];
     this.scene.add(ground, apron);
   }
