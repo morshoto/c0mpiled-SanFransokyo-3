@@ -14,6 +14,7 @@ import {
   fulfillmentTone,
 } from "./telemetry.ts";
 import type { AlertPolicy, AlertSeverity, SloSummary } from "./telemetry.ts";
+import type { Selection } from "../world-scene.ts";
 
 export function SectionGroup({
   title,
@@ -369,6 +370,7 @@ type SortColumn = "name" | "health" | "temp" | "power";
 
 interface InventoryRow {
   id: string;
+  selection: Selection;
   name: string;
   sub: string;
   kind: "facility" | "rover";
@@ -381,7 +383,15 @@ interface InventoryRow {
   coord: string;
 }
 
-export function ResourceInventoryWidget({ frame }: { frame: Frame }) {
+export function ResourceInventoryWidget({
+  frame,
+  selection,
+  onSelect,
+}: {
+  frame: Frame;
+  selection?: Selection | null;
+  onSelect?: (value: Selection) => void;
+}) {
   const [tab, setTab] = useState<InventoryTab>("all");
   const [query, setQuery] = useState("");
   const [sortBy, setSortBy] = useState<SortColumn>("health");
@@ -392,6 +402,7 @@ export function ResourceInventoryWidget({ frame }: { frame: Frame }) {
   const rows = useMemo<InventoryRow[]>(() => {
     const facilityRows: InventoryRow[] = frame.world.facilities.map((asset) => ({
       id: asset.id,
+      selection: { kind: "facility", id: asset.id },
       name: asset.label,
       sub: asset.id,
       kind: "facility",
@@ -406,6 +417,7 @@ export function ResourceInventoryWidget({ frame }: { frame: Frame }) {
 
     const roverRows: InventoryRow[] = frame.world.rovers.map((rover) => ({
       id: `rover-${rover.role.toLowerCase()}`,
+      selection: { kind: "rover", id: rover.role },
       name: `${roleName[rover.role]} Rover`,
       sub: roleDuty[rover.role],
       kind: "rover",
@@ -529,12 +541,43 @@ export function ResourceInventoryWidget({ frame }: { frame: Frame }) {
               const healthTone = row.health < 0.5 ? "alert" : row.health < 0.9 ? "warn" : "good";
               const tempC = row.kelvin !== null ? celsius(row.kelvin) : null;
               const tempTone = tempC !== null && tempC >= THROTTLE_CELSIUS ? "text-alert" : tempC !== null && tempC >= WARNING_CELSIUS ? "text-warn" : "";
+              const selected = Boolean(
+                selection
+                && selection.kind === row.selection.kind
+                && selection.id === row.selection.id,
+              );
+              const rowClass = [
+                row.abnormal ? "is-abnormal" : "",
+                selected ? "is-selected" : "",
+                onSelect ? "is-clickable" : "",
+              ].filter(Boolean).join(" ") || undefined;
               return (
-                <tr key={row.id} className={row.abnormal ? "is-abnormal" : undefined}>
+                <tr
+                  key={row.id}
+                  className={rowClass}
+                  aria-selected={onSelect ? selected : undefined}
+                  onClick={onSelect ? () => onSelect(row.selection) : undefined}
+                >
                   <td>
                     <div className="cm-res-name">
-                      <strong>{row.name}</strong>
-                      <small>{row.sub}</small>
+                      {onSelect ? (
+                        <button
+                          type="button"
+                          className="cm-row-select"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onSelect(row.selection);
+                          }}
+                        >
+                          <strong>{row.name}</strong>
+                          <small>{row.sub}</small>
+                        </button>
+                      ) : (
+                        <>
+                          <strong>{row.name}</strong>
+                          <small>{row.sub}</small>
+                        </>
+                      )}
                     </div>
                   </td>
                   <td className="cm-muted-cell">{row.category}</td>
