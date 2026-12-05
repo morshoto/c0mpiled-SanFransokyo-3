@@ -1,4 +1,4 @@
-import type { FacilityKind, Frame, Role } from "../../../packages/contracts/src/index.ts";
+import { ALL_ROBOTS, robotRoleOf, type FacilityKind, type Frame, type RobotRole, type Role } from "../../../packages/contracts/src/index.ts";
 
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const compactDollars = new Intl.NumberFormat("en-US", {
@@ -33,13 +33,31 @@ export function elapsed(seconds: number): string {
   return `${two(Math.floor(total / 3600))}:${two(Math.floor(total / 60) % 60)}:${two(total % 60)}`;
 }
 
+const baseRoleName: Record<RobotRole, string> = {
+  GRID: "Grid", THERMAL: "Thermal", CARGO: "Cargo", INSPECTOR: "Inspector",
+};
+
+const baseRoleDuty: Record<RobotRole, string> = {
+  GRID: "Power isolation", THERMAL: "Thermal repair", CARGO: "Parts transport", INSPECTOR: "Field verification",
+};
+
 export const roleName: Record<Role, string> = {
-  GRID: "Grid", THERMAL: "Thermal", CARGO: "Cargo", INSPECTOR: "Inspector", PLANNER: "Planner", REVIEWER: "Reviewer",
+  PLANNER: "Planner",
+  REVIEWER: "Reviewer",
+  ...(Object.fromEntries(ALL_ROBOTS.map((id) => {
+    const base = robotRoleOf(id);
+    const suffix = id.includes("-") ? ` ${id.slice(id.indexOf("-") + 1)}` : "";
+    return [id, `${baseRoleName[base]}${suffix}`];
+  })) as Record<Exclude<Role, "PLANNER" | "REVIEWER">, string>),
 };
 
 export const roleDuty: Record<Role, string> = {
-  GRID: "Power isolation", THERMAL: "Thermal repair", CARGO: "Parts transport", INSPECTOR: "Field verification",
-  PLANNER: "Runbook design", REVIEWER: "Independent review",
+  PLANNER: "Runbook design",
+  REVIEWER: "Independent review",
+  ...(Object.fromEntries(ALL_ROBOTS.map((id) => {
+    const base = robotRoleOf(id);
+    return [id, id === base ? baseRoleDuty[base] : `${baseRoleDuty[base]} · support`];
+  })) as Record<Exclude<Role, "PLANNER" | "REVIEWER">, string>),
 };
 
 export const facilityKind: Record<FacilityKind, string> = {

@@ -1,9 +1,9 @@
-import { ROBOTS, TICK_SECONDS } from "../../contracts/src/index";
+import { ALL_ROBOTS, TICK_SECONDS } from "../../contracts/src/index";
 import type { Incident, WorldEvent, WorldSnapshot } from "../../contracts/src/index";
 import { advanceRovers } from "./commands";
 import { primaryCoolingFlow, stepPhysics } from "./physics";
 import { roadIsClosed } from "./roads";
-import { CELL_METERS, DEMO_HAZARD_MULTIPLIER, GRID_SIZE, PUMP_ID, ROVER_BATTERY_JOULES, ROVER_STATIONS } from "./scenario";
+import { ALL_ROVER_STATIONS, CELL_METERS, DEMO_HAZARD_MULTIPLIER, GRID_SIZE, PUMP_ID, ROVER_BATTERY_JOULES } from "./scenario";
 import { changeResource, facility, initialState, inventory, nowSeconds } from "./state";
 import type { WorldState } from "./state";
 
@@ -33,16 +33,16 @@ export function snapshot(world: WorldState): WorldSnapshot {
     facilities: world.facilities.map((item) => ({ ...item })),
     roads: world.roads.filter((cell) => !roadIsClosed(world, cell)).map((cell) => ({ ...cell })),
     network: world.network.map((edge) => ({ ...edge })),
-    rovers: ROBOTS.map((role) => {
-      const { task, state, nextCell, cell, distanceOnEdgeMeters, batteryJoules } = world.rovers[role];
+    rovers: ALL_ROBOTS.map((id) => {
+      const { role, task, state, nextCell, cell, distanceOnEdgeMeters, batteryJoules } = world.rovers[id];
       const moved = distanceOnEdgeMeters / CELL_METERS;
       const progress = task?.phase === "work" ? Math.min(1, (world.tick - task.workStartedTick) / task.workTicks) : moved;
       return {
-        role, state, progress, battery: batteryJoules / ROVER_BATTERY_JOULES,
-        ...(world.roleStations ? { station: { ...ROVER_STATIONS[role] } } : {}),
+        id, role, state, progress, battery: batteryJoules / ROVER_BATTERY_JOULES,
+        ...(world.roleStations ? { station: { ...ALL_ROVER_STATIONS[id] } } : {}),
         x: cell.x + (nextCell ? (nextCell.x - cell.x) * moved : 0),
         z: cell.z + (nextCell ? (nextCell.z - cell.z) * moved : 0),
-        cargo: role === "CARGO" ? world.parts.filter(({ location }) => location === "cargo").length : 0,
+        cargo: id === "CARGO" ? world.parts.filter(({ location }) => location === "cargo").length : 0,
         targetId: task?.command.targetId ?? null, taskId: task?.command.commandId ?? null,
       };
     }),

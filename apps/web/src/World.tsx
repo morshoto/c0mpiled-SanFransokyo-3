@@ -190,7 +190,7 @@ export function World({
   const snapshot = frame?.world;
   const shownWorld = snapshot ? baseWorld(snapshot, base) : undefined;
   const facility = shownWorld?.facilities.find((asset) => shownSelection?.kind === "facility" && asset.id === shownSelection.id);
-  const selectedRover = shownWorld?.rovers.find((rover) => shownSelection?.kind === "rover" && rover.role === shownSelection.id);
+  const selectedRover = shownWorld?.rovers.find((rover) => shownSelection?.kind === "rover" && rover.id === shownSelection.id);
   const incident = snapshot?.incident && snapshot.incident.status !== "recovered" ? snapshot.incident : null;
   const incidentAsset = snapshot?.facilities.find((asset) => asset.id === incident?.targetId);
   const ready = graphics.backend === "webgpu" || graphics.backend === "webgl";
@@ -224,7 +224,7 @@ export function World({
             <b>!</b> {incidentAsset?.id ?? incident?.targetId}
           </span>
           {ROBOTS.map((role) => {
-            const bubble = roverBubble(shownWorld?.rovers.find((rover) => rover.role === role), frame, shownWorld?.facilities);
+            const bubble = roverBubble(shownWorld?.rovers.find((rover) => rover.id === role), frame, shownWorld?.facilities);
             return (
               <span
                 key={role}
@@ -334,7 +334,7 @@ export function World({
           {!onGlobe && base === 0 && shownSelection && (facility || selectedRover) && (
             <div className="world-selection-chip">
               <span className="world-selection-meta">
-                <strong>{facility ? facility.label : roleName[selectedRover!.role]}</strong>
+                <strong>{facility ? facility.label : roleName[selectedRover!.id]}</strong>
                 <span className="technical">{facility ? titleCase(facility.status) : titleCase(selectedRover!.state)}</span>
               </span>
               <button

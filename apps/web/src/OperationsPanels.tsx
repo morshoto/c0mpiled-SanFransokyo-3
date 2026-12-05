@@ -1,12 +1,12 @@
 import type { CSSProperties, ReactNode } from "react";
-import { HOPPERS, TICK_SECONDS } from "../../../packages/contracts/src/index.ts";
-import type { Facility, Frame, RobotRole, Rover, TraceEntry } from "../../../packages/contracts/src/index.ts";
+import { HOPPERS, TICK_SECONDS, robotRoleOf } from "../../../packages/contracts/src/index.ts";
+import type { Facility, Frame, RobotRole, Rover, RoverId, TraceEntry } from "../../../packages/contracts/src/index.ts";
 import { coordinate, elapsed, facilityKind, integer, kw, pct, recoveryTick, roleDuty, roleName, temperature, titleCase } from "./format.ts";
 import { roverColor } from "./world-models.ts";
 import type { Selection } from "./world-scene.ts";
 
-export function roleStyle(role: RobotRole) {
-  return { "--rover-color": roverColor[role] } as CSSProperties;
+export function roleStyle(role: RobotRole | RoverId) {
+  return { "--rover-color": roverColor[robotRoleOf(role)] } as CSSProperties;
 }
 
 export function roverStep(rover: Rover, frame: Frame | null | undefined) {
@@ -81,7 +81,7 @@ function EquipmentDetail({ asset, frame }: { asset: Facility; frame: Frame }) {
         ["Temperature", asset.kelvin === null ? "Unavailable" : temperature(asset.kelvin)],
         ["Power", kw(asset.watts)],
         ["Power links", routes.length ? `${activeRoutes} / ${routes.length} active` : "None"],
-        ["Crew en route / on site", tasks.length ? tasks.map((rover) => roleName[rover.role]).join(", ") : "None"],
+        ["Crew en route / on site", tasks.length ? tasks.map((rover) => roleName[rover.id]).join(", ") : "None"],
       ]} />
     </>
   );
@@ -96,11 +96,13 @@ function RoverDetail({ rover, frame }: { rover: Rover; frame: Frame }) {
   const returning = rover.state === "returning to station";
   const moving = rover.state === "moving" || returning;
   const stationPosition = rover.station ? `${coordinate(rover.station.x)}, ${coordinate(rover.station.z)}` : null;
+  const agent = frame.roles.find((entry) => entry.role === rover.id);
   return (
     <>
-      <div className="inspector-title"><strong>{roleName[rover.role]}</strong><span className="technical">{roleDuty[rover.role]}</span></div>
+      <div className="inspector-title"><strong>{roleName[rover.id]}</strong><span className="technical">{roleDuty[rover.id]}</span></div>
       <Readouts rows={[
         ["Status", titleCase(rover.state)],
+        ["Agent API", agent?.session ? `${titleCase(agent.status)} · ${agent.session}` : agent ? titleCase(agent.status) : "Unavailable"],
         ["Battery", pct(rover.battery)],
         ["Payload", `${integer(rover.cargo)} parts`],
         ["Grid position", `${coordinate(rover.x)}, ${coordinate(rover.z)}`],
@@ -127,12 +129,12 @@ export function AssetInspectorPanel({
 }) {
   const world = frame?.world;
   const facility = world?.facilities.find((asset) => selection?.kind === "facility" && asset.id === selection.id);
-  const rover = world?.rovers.find((asset) => selection?.kind === "rover" && asset.role === selection.id);
-  const value = facility ? `facility:${facility.id}` : rover ? `rover:${rover.role}` : "";
+  const rover = world?.rovers.find((asset) => selection?.kind === "rover" && asset.id === selection.id);
+  const value = facility ? `facility:${facility.id}` : rover ? `rover:${rover.id}` : "";
   const activeSelection: Selection | null = facility
     ? { kind: "facility", id: facility.id }
     : rover
-      ? { kind: "rover", id: rover.role }
+      ? { kind: "rover", id: rover.id }
       : null;
 
   return (
@@ -149,12 +151,12 @@ export function AssetInspectorPanel({
       <select className="asset-picker" aria-label="Inspect asset" value={value} disabled={!world} onChange={(event) => {
         const next = event.target.value;
         if (next.startsWith("facility:")) select({ kind: "facility", id: next.slice(9) });
-        else if (next.startsWith("rover:")) select({ kind: "rover", id: next.slice(6) as RobotRole });
+        else if (next.startsWith("rover:")) select({ kind: "rover", id: next.slice(6) as RoverId });
         else select(null);
       }}>
         <option value="">Select a facility or rover</option>
         <optgroup label="Facilities">{world?.facilities.map((asset) => <option value={`facility:${asset.id}`} key={asset.id}>{asset.label}</option>)}</optgroup>
-        <optgroup label="Rovers">{world?.rovers.map((asset) => <option value={`rover:${asset.role}`} key={asset.role}>{roleName[asset.role]}</option>)}</optgroup>
+        <optgroup label="Rovers">{world?.rovers.map((asset) => <option value={`rover:${asset.id}`} key={asset.id}>{roleName[asset.id]}</option>)}</optgroup>
       </select>
       {facility && frame ? <EquipmentDetail asset={facility} frame={frame} /> :
         rover && frame ? <RoverDetail rover={rover} frame={frame} /> :
@@ -172,7 +174,7 @@ export function RoverFleetCard({
   frame: Frame | null;
   selection: Selection | null;
   select: (value: Selection | null) => void;
-  onInspectRover?: (role: RobotRole) => void;
+  onInspectRover?: (id: RoverId) => void;
 }) {
   return (
     <section className="panel fleet-panel" aria-labelledby="fleet-heading">
@@ -184,17 +186,17 @@ export function RoverFleetCard({
         {frame.world.rovers.map((rover) => (
           <button
             className="rover-entry"
-            style={roleStyle(rover.role)}
-            key={rover.role}
+            style={roleStyle(rover.id)}
+            key={rover.id}
             type="button"
-            aria-pressed={selection?.kind === "rover" && selection.id === rover.role}
+            aria-pressed={selection?.kind === "rover" && selection.id === rover.id}
             onClick={() => {
-              select({ kind: "rover", id: rover.role });
-              onInspectRover?.(rover.role);
+              select({ kind: "rover", id: rover.id });
+              onInspectRover?.(rover.id);
             }}
           >
             <span className="rover-icon" aria-hidden="true">{rover.role[0]}</span>
-            <span className="rover-name"><strong>{roleName[rover.role]}</strong><small>{roleDuty[rover.role]}</small></span>
+            <span className="rover-name"><strong>{roleName[rover.id]}</strong><small>{roleDuty[rover.id]}</small></span>
             <span className="rover-status">
               <span>{titleCase(rover.state)}{rover.state === "working" ? ` · ${pct(rover.progress)}` : ""}</span>
               <span className="battery-track" title={`Battery ${pct(rover.battery)}`}><i style={{ width: `${Math.max(0, Math.min(rover.battery * 100, 100))}%` }} /></span>

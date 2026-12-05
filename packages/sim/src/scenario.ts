@@ -1,5 +1,5 @@
 import { TICK_SECONDS } from "../../contracts/src/index";
-import type { Cell, FacilityKind, MissionCategory, NetworkEdge, RobotRole } from "../../contracts/src/index";
+import type { Cell, FacilityKind, MissionCategory, NetworkEdge, RobotRole, RoverId } from "../../contracts/src/index";
 
 export const ENGINE_VERSION = "orbit-foundry/sim@1";
 export const GRID_SIZE = 32;
@@ -114,6 +114,40 @@ export const ROVER_STATIONS: Record<RobotRole, Cell> = {
   INSPECTOR: { x: 13, z: 10 },
 };
 
+const SUPPORT_WHEELED_BAYS: Record<Exclude<RoverId, RobotRole | `INSPECTOR-${number}`>, Cell> = {
+  "GRID-2": { x: 4, z: 10 },
+  "GRID-3": { x: 8, z: 10 },
+  "GRID-4": { x: 26, z: 10 },
+  "GRID-5": { x: 10, z: 8 },
+  "THERMAL-2": { x: 16, z: 8 },
+  "THERMAL-3": { x: 20, z: 14 },
+  "THERMAL-4": { x: 26, z: 14 },
+  "THERMAL-5": { x: 14, z: 20 },
+  "CARGO-2": { x: 20, z: 8 },
+  "CARGO-3": { x: 8, z: 20 },
+  "CARGO-4": { x: 26, z: 20 },
+  "CARGO-5": { x: 16, z: 26 },
+};
+
+const SUPPORT_HOPPER_BAYS: Record<`INSPECTOR-${2 | 3 | 4 | 5}`, Cell> = {
+  "INSPECTOR-2": { x: 6, z: 12 },
+  "INSPECTOR-3": { x: 22, z: 6 },
+  "INSPECTOR-4": { x: 6, z: 24 },
+  "INSPECTOR-5": { x: 25, z: 25 },
+};
+
+export const ALL_ROVER_START: Record<RoverId, Cell> = {
+  ...ROVER_START,
+  ...SUPPORT_WHEELED_BAYS,
+  ...SUPPORT_HOPPER_BAYS,
+};
+
+export const ALL_ROVER_STATIONS: Record<RoverId, Cell> = {
+  ...ROVER_STATIONS,
+  ...SUPPORT_WHEELED_BAYS,
+  ...SUPPORT_HOPPER_BAYS,
+};
+
 const avenues = [3, 9, 15, 21, 27];
 const primaryServiceRoad = [
   { x: 16, z: 12 }, { x: 16, z: 13 }, { x: 17, z: 12 }, { x: 17, z: 13 }, { x: 17, z: 14 },
@@ -126,7 +160,11 @@ export function makeRoads(roleStations = false): Cell[] {
       if (avenues.includes(x) || avenues.includes(z)) roads.push({ x, z });
     }
   }
-  return roads.concat(primaryServiceRoad, roleStations ? Object.values(ROVER_STATIONS) : []);
+  return roads.concat(
+    primaryServiceRoad,
+    Object.values(SUPPORT_WHEELED_BAYS),
+    roleStations ? Object.values(ROVER_STATIONS) : [],
+  );
 }
 
 export interface CustomerContract {
