@@ -9,6 +9,7 @@ const decimal = new Intl.NumberFormat("en-US", { minimumFractionDigits: 1, maxim
 
 export const usd = (value: number) => dollars.format(value);
 export const shortUsd = (value: number) => compactDollars.format(value);
+export const stableUsd = (value: number) => Math.abs(value) < 1000 ? dollars.format(value) : compactDollars.format(value);
 export const integer = (value: number) => rounded.format(value);
 export const one = (value: number) => decimal.format(value);
 export const pct = (ratio: number) => `${one(ratio * 100)}%`;
