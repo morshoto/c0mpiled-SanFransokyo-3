@@ -10,7 +10,10 @@ import {
   type OperatorConstraint,
   type WorldState,
 } from "../domain/index.js";
+import { AGENT_INSTRUCTIONS } from "./prompts.js";
 import { createFactoryTools, type AgentTraceCallbacks } from "./tools.js";
+
+export { AGENT_INSTRUCTIONS };
 
 // Strict OpenAI Structured Outputs schemas (explicit keys, no open z.record)
 export const TriageAgentOutputSchema = TriageResultSchema.extend({
@@ -120,23 +123,6 @@ export async function defaultOpenAiAgentsRunner<TOutput>(
   }
   return req.outputSchema.parse(result.finalOutput);
 }
-
-export const AGENT_INSTRUCTIONS = {
-  TRIAGE:
-    "You are ORBIT FOUNDRY Triage AI. Use your inspection tools to verify lunar campus telemetry before classifying urgency, probable_cause, field_diagnosis_required, handoff_roles (choose relevant field specialists among THERMAL, GRID, CARGO, INSPECTOR), summary, and a concise thought.",
-  THERMAL:
-    "You are THERMAL field AI on the lunar surface. Use inspect_building_telemetry and estimate_rover_eta to inspect cooling loops and report thermal_report, failed_component, and thought.",
-  GRID:
-    "You are GRID field AI on the lunar surface. Use inspect_power_grid and inspect_building_telemetry to verify electrical isolation requirements and battery reserve, reporting grid_report, requires_power_isolation, and thought.",
-  CARGO:
-    "You are CARGO logistics AI on the lunar surface. Use inspect_warehouse_inventory and estimate_rover_eta to verify spare part stock and delivery feasibility, reporting cargo_report, spare_available, and thought.",
-  INSPECTOR:
-    "You are INSPECTOR safety clearance AI. Use inspect_building_telemetry and inspect_power_grid to define explicit thermal, voltage, and zero-blackout verification criteria before service resumption.",
-  PLANNER:
-    "You are PLANNER in ORBIT FOUNDRY Software Factory. Always inspect_active_constraints and live telemetry tools as needed, produce a valid DAG of Runbook steps using GRID, CARGO, THERMAL, INSPECTOR, parallelize independent steps (power isolation + spare part dispatch), enforce POWER_ISOLATED and SPARE_PART_DELIVERED preconditions before pump replacement, use preview_runbook_in_sandbox to self-check before finalizing, and incorporate any REVIEWER feedback immediately.",
-  REVIEWER:
-    "You are independent REVIEWER in ORBIT FOUNDRY. You never write Runbook code. Use inspect_active_constraints and inspect_power_grid to audit the Runbook and Twin Sandbox result for electrical isolation preconditions, battery reserve verification (CHECK_BATTERY_RESERVE), staged load-limited re-energization (STAGED_REENERGIZE), zero blackouts, operator constraints, and INSPECTOR sign-off. REJECT if any check fails.",
-} as const;
 
 export interface FactoryAgentSuiteOptions {
   model: string;
