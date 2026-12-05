@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import { TICK_SECONDS } from "../../../packages/contracts/src/index.ts";
+import { HOPPERS, TICK_SECONDS } from "../../../packages/contracts/src/index.ts";
 import type { Facility, Frame, RobotRole, Rover, TraceEntry } from "../../../packages/contracts/src/index.ts";
 import { coordinate, elapsed, facilityKind, integer, kw, pct, recoveryTick, roleDuty, roleName, temperature, titleCase } from "./format.ts";
 import { roverColor } from "./world-models.ts";
@@ -36,10 +36,27 @@ const roleVerb: Record<RobotRole, string> = {
   INSPECTOR: "Inspecting",
 };
 
-export function workBubble(rover: Rover | undefined, frame: Frame | null | undefined) {
-  if (rover?.state !== "working") return null;
-  const op = roverStep(rover, frame)?.op;
-  return (op && workVerb[op]) || roleVerb[rover.role];
+export type Bubble = { text: string; tone: "work" | "travel" | "wait" | "alert" };
+
+const waitText: Record<string, string> = {
+  "awaiting part": "Waiting for parts", "waiting for site lease": "Waiting for site access", "waiting for route": "Road closed · waiting",
+};
+
+export function roverBubble(rover: Rover | undefined, frame: Frame | null | undefined, facilities: Facility[] | undefined): Bubble | null {
+  if (!rover) return null;
+  if (rover.state === "working") {
+    const op = roverStep(rover, frame)?.op;
+    return { text: (op && workVerb[op]) || roleVerb[rover.role], tone: "work" };
+  }
+  if (rover.state === "moving" || rover.state === "assigned") {
+    if (!rover.taskId) return null;
+    const target = facilities?.find((asset) => asset.id === rover.targetId)?.label;
+    const verb = HOPPERS.has(rover.role) ? "Hopping to" : "Heading to";
+    return { text: target ? `${verb} ${target}` : "On the way", tone: "travel" };
+  }
+  if (waitText[rover.state]) return { text: waitText[rover.state], tone: "wait" };
+  if (rover.state === "blocked") return { text: "Blocked", tone: "alert" };
+  return null;
 }
 
 export function Readouts({ rows }: { rows: [label: string, value: ReactNode][] }) {

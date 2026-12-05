@@ -36,6 +36,19 @@ type RoverVisual = {
   to: THREE.Vector3;
   start: number;
   duration: number;
+  hull?: THREE.Group;
+  flame?: THREE.Mesh;
+  last: THREE.Vector3;
+  travelled: number;
+  lastMoveAt: number;
+};
+
+type SwarmVisual = {
+  bots: THREE.Group[];
+  site: THREE.Vector3 | null;
+  lastSite: THREE.Vector3;
+  blend: number;
+  lastAt: number;
 };
 
 type RouteVisual = {
@@ -49,6 +62,10 @@ type RouteVisual = {
 const SELECT_COLOR = "#f4cb8b";
 const ALERT_COLOR = "#ff8b74";
 const WORK_RING_SEGMENTS = 24;
+const HOP_HEIGHT = 0.42;
+/** The rover that releases small service bots around the facility it repairs. */
+const SWARM_ROLE: RobotRole = "THERMAL";
+const SWARM_SIZE = 5;
 const routeId = (edge: NetworkEdge) => `${edge.kind}:${edge.from}:${edge.to}`;
 const shortestTurn = (radians: number) => Math.atan2(Math.sin(radians), Math.cos(radians));
 
@@ -75,6 +92,7 @@ export class WorldScene {
   private assets: LunarModels | null = null;
   private facilities = new Map<string, FacilityVisual>();
   private rovers = new Map<RobotRole, RoverVisual>();
+  private swarm: SwarmVisual | null = null;
   private routes = new Map<string, RouteVisual>();
   private pickable: THREE.Object3D[] = [];
   private selectionTile: THREE.Group | null = null;
@@ -264,7 +282,7 @@ export class WorldScene {
 
     const stationDeck = assets.basic("#323940");
     for (const rover of world.rovers) {
-      const { group, payload } = assets.rover(rover.role);
+      const { group, payload, hull, flame } = assets.rover(rover.role);
       const progressShape = assets.rememberGeometry(new THREE.RingGeometry(0.54, 0.62, WORK_RING_SEGMENTS));
       const workRing = new THREE.Mesh(progressShape, assets.basic(roverColor[rover.role]));
       workRing.rotation.x = -Math.PI / 2;
@@ -286,8 +304,18 @@ export class WorldScene {
 
       this.worldGroup.add(group, station);
       this.pickable.push(group);
-      this.rovers.set(rover.role, { group, payload, workRing, station, from: group.position.clone(), to: group.position.clone(), start: time, duration: 1 });
+      this.rovers.set(rover.role, {
+        group, payload, workRing, station, from: group.position.clone(), to: group.position.clone(), start: time, duration: 1,
+        hull, flame, last: group.position.clone(), travelled: 0, lastMoveAt: 0,
+      });
     }
+    const bots = Array.from({ length: SWARM_SIZE }, () => {
+      const bot = assets.minibot(SWARM_ROLE);
+      bot.visible = false;
+      this.worldGroup.add(bot);
+      return bot;
+    });
+    this.swarm = { bots, site: null, lastSite: new THREE.Vector3(), blend: 0, lastAt: 0 };
 
     const network = new THREE.Group();
     this.worldGroup.add(network);
@@ -356,6 +384,11 @@ export class WorldScene {
     visual.station.visible = Boolean(rover.station);
     if (rover.station) visual.station.position.set(rover.station.x, 0, rover.station.z);
     visual.payload.visible = rover.cargo > 0;
+    if (rover.role === SWARM_ROLE && this.swarm) {
+      const site = rover.state === "working" && rover.targetId ? this.facilities.get(rover.targetId)?.group.position : undefined;
+      this.swarm.site = site ? site.clone() : null;
+      if (site) this.swarm.lastSite.copy(site);
+    }
     visual.workRing.visible = rover.state === "working";
     if (visual.workRing.visible) {
       const segments = THREE.MathUtils.clamp(Math.round(rover.progress * WORK_RING_SEGMENTS), 1, WORK_RING_SEGMENTS);
@@ -534,6 +567,7 @@ export class WorldScene {
       for (const rover of this.rovers.values()) {
         const alpha = THREE.MathUtils.clamp((now - rover.start) / rover.duration, 0, 1);
         rover.group.position.lerpVectors(rover.from, rover.to, alpha);
+        if (rover.hull) this.hop(rover, now);
       }
       const sinceSnapshot = THREE.MathUtils.clamp((now - this.previousFrameAt) / 1000, 0, 0.4);
       const simTime = this.frame ? this.frame.world.simTime + sinceSnapshot * this.frame.speed : 0;
@@ -548,6 +582,7 @@ export class WorldScene {
       for (const visual of this.facilities.values()) {
         if (visual.beacon.visible) visual.beacon.rotation.y = this.reducedMotion ? 0 : now / 680;
       }
+      this.moveSwarm(now, simTime);
       this.updateMarkers();
       this.renderer.render(this.scene, this.camera);
       if (this.frame) this.measure(now);
@@ -555,6 +590,48 @@ export class WorldScene {
       this.fail("error", backendError(error));
     }
   };
+
+  /** One leap per cell travelled: height follows the distance covered, so a hopper always lands on cell centres. */
+  private hop(rover: RoverVisual, now: number) {
+    const step = rover.group.position.distanceTo(rover.last);
+    rover.last.copy(rover.group.position);
+    if (step > 1e-4) {
+      rover.travelled += step;
+      rover.lastMoveAt = now;
+    } else if (now - rover.lastMoveAt > 400) {
+      rover.travelled = Math.round(rover.travelled);
+    }
+    const lift = this.reducedMotion ? 0 : HOP_HEIGHT * Math.abs(Math.sin(Math.PI * rover.travelled));
+    rover.hull!.position.y = lift;
+    if (rover.flame) rover.flame.visible = lift > 0.03 && lift < HOP_HEIGHT * 0.55 && now - rover.lastMoveAt < 120;
+  }
+
+  /** Small bots stream out of the Thermal rover to circle the facility under repair, then return to it. */
+  private moveSwarm(now: number, simTime: number) {
+    const swarm = this.swarm;
+    const carrier = this.rovers.get(SWARM_ROLE);
+    if (!swarm || !carrier) return;
+    const dt = swarm.lastAt ? Math.min(0.1, (now - swarm.lastAt) / 1000) : 0;
+    swarm.lastAt = now;
+    const goal = swarm.site ? 1 : 0;
+    swarm.blend = this.reducedMotion ? goal : swarm.blend + (goal - swarm.blend) * Math.min(1, dt * 2.2);
+    const visible = swarm.blend > 0.02;
+    const reach = swarm.blend * swarm.blend * (3 - 2 * swarm.blend);
+    const origin = carrier.group.position;
+    const site = swarm.site ?? swarm.lastSite;
+    swarm.bots.forEach((bot, index) => {
+      bot.visible = visible;
+      if (!visible) return;
+      const spin = this.reducedMotion ? 0 : simTime * 0.45;
+      const angle = (index / swarm.bots.length) * Math.PI * 2 + spin;
+      const radius = 1.02 + (this.reducedMotion ? 0 : 0.12 * Math.sin(simTime * 1.7 + index * 1.9));
+      const x = site.x + Math.cos(angle) * radius;
+      const z = site.z + Math.sin(angle) * radius;
+      bot.position.set(origin.x + (x - origin.x) * reach, 0.03, origin.z + (z - origin.z) * reach);
+      bot.rotation.y = -angle;
+      bot.scale.setScalar(0.5 + 0.8 * reach);
+    });
+  }
 
   private measure(now: number) {
     if (!this.sampleStart) {
@@ -636,6 +713,7 @@ export class WorldScene {
     });
     this.assets?.dispose();
     this.worldGroup.clear();
+    this.swarm = null;
     this.facilities.clear();
     this.rovers.clear();
     this.routes.clear();

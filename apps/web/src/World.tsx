@@ -7,7 +7,7 @@ import type { OperationsStream } from "./stream.ts";
 import { ARRIVAL_ZOOM, MoonGlobe, globeRadius, siteVector } from "./moon-globe.ts";
 import type { GlobeView, ImageryState } from "./moon-globe.ts";
 import { BASES, baseFrame, baseWorld } from "./moon-sites.ts";
-import { Readouts, TraceLog, roleStyle, workBubble } from "./OperationsPanels.tsx";
+import { Readouts, TraceLog, roleStyle, roverBubble } from "./OperationsPanels.tsx";
 import { WorldScene, startingGraphics } from "./world-scene.ts";
 import type { GraphicsState, MapLayer, Selection } from "./world-scene.ts";
 
@@ -224,7 +224,7 @@ export function World({
             <b>!</b> {incidentAsset?.id ?? incident?.targetId}
           </span>
           {ROBOTS.map((role) => {
-            const bubble = workBubble(shownWorld?.rovers.find((rover) => rover.role === role), frame);
+            const bubble = roverBubble(shownWorld?.rovers.find((rover) => rover.role === role), frame, shownWorld?.facilities);
             return (
               <span
                 key={role}
@@ -238,7 +238,11 @@ export function World({
                 }}
               >
                 {role.slice(0, 1)}
-                {bubble && <span className="rover-bubble">{bubble}<span className="rover-bubble-dots" /></span>}
+                {bubble && (
+                  <span className={`rover-bubble is-${bubble.tone}`}>
+                    {bubble.text}{bubble.tone === "work" && <span className="rover-bubble-dots" />}
+                  </span>
+                )}
               </span>
             );
           })}
