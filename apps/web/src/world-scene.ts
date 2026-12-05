@@ -95,6 +95,7 @@ export class WorldScene {
   private pointer: { id: number; x: number; y: number; moved: boolean } | null = null;
   private touches = new Map<number, { x: number; y: number }>();
   private reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  private terrain: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>[] = [];
   private pinLocations: { left: number; right: number; top: number; bottom: number }[] = [];
 
   constructor(
@@ -108,7 +109,8 @@ export class WorldScene {
     this.host.appendChild(this.renderer.domElement);
     this.renderer.onDeviceLost = (info) => this.fail("lost", `${info.api} device lost. ${info.message}`);
     this.renderer.onError = (error: unknown) => this.fail("error", backendError(error));
-    this.scene.background = new THREE.Color("#171c22");
+    this.scene.background = new THREE.Color("#0b0d10");
+    this.addTerrain();
     this.scene.add(this.worldGroup, new THREE.HemisphereLight("#dae7fb", "#67614a", 1.45));
     const sun = new THREE.DirectionalLight("#ffead0", 2.25);
     sun.position.set(-15, 27, 6);
@@ -119,6 +121,41 @@ export class WorldScene {
     this.observer.observe(host);
     this.bindInput();
     void this.initialize();
+  }
+
+  /** Lunar ground around the campus slab (NASA LRO WAC imagery), so the base reads as sitting on the Moon. */
+  private addTerrain() {
+    const texture = new THREE.TextureLoader().load(new URL("lunar-terrain.webp", document.baseURI).href);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = texture.wrapT = THREE.MirroredRepeatWrapping;
+    texture.repeat.set(7, 7);
+    texture.anisotropy = 8;
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(700, 700),
+      new THREE.MeshStandardMaterial({ map: texture, roughness: 1, metalness: 0, color: new THREE.Color(0.58, 0.57, 0.55) }),
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(15.5, -0.012, 15.5);
+
+    // Soft dust apron that blends the slab edge into the terrain.
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 256;
+    const context = canvas.getContext("2d")!;
+    const gradient = context.createRadialGradient(128, 128, 70, 128, 128, 128);
+    gradient.addColorStop(0, "rgba(70,69,66,0.85)");
+    gradient.addColorStop(1, "rgba(70,69,66,0)");
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, 256, 256);
+    const dust = new THREE.CanvasTexture(canvas);
+    dust.colorSpace = THREE.SRGBColorSpace;
+    const apron = new THREE.Mesh(
+      new THREE.PlaneGeometry(58, 58),
+      new THREE.MeshStandardMaterial({ map: dust, transparent: true, depthWrite: false, roughness: 1 }),
+    );
+    apron.rotation.x = -Math.PI / 2;
+    apron.position.set(15.5, -0.006, 15.5);
+    this.terrain = [ground, apron];
+    this.scene.add(ground, apron);
   }
 
   private async initialize() {
@@ -377,6 +414,11 @@ export class WorldScene {
     this.camera.updateMatrixWorld();
   }
 
+  /** True when the camera is fully zoomed out, which the World panel uses to hand back to the globe. */
+  get atMinimumZoom() {
+    return this.zoom <= 0.645;
+  }
+
   zoomBy(factor: number) {
     this.zoom = THREE.MathUtils.clamp(this.zoom * factor, 0.64, 4.2);
     this.updateCamera();
@@ -605,6 +647,11 @@ export class WorldScene {
     this.inputs.abort();
     this.observer.disconnect();
     this.dropWorld();
+    for (const mesh of this.terrain) {
+      mesh.geometry.dispose();
+      mesh.material.map?.dispose();
+      mesh.material.dispose();
+    }
     this.clearMarkers();
     this.renderer.domElement.remove();
     void this.renderer.dispose().catch(() => undefined);

@@ -142,6 +142,23 @@ button { -webkit-tap-highlight-color: transparent; }
 .world-host.is-dragging { cursor: grabbing; }
 .world-canvas { display: block; width: 100%; height: 100%; }
 .map-markers, .map-corner { position: absolute; inset: 0; pointer-events: none; }
+.viewport.is-globe .map-markers { display: none; }
+.globe-layer { position: absolute; inset: 0; overflow: hidden; background: #000; touch-action: none; cursor: grab; user-select: none; transition: opacity .45s ease, visibility .45s; }
+.globe-layer.is-hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+.globe-layer.is-dragging { cursor: grabbing; }
+.globe-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.base-pin { --base-color: var(--good); position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; color: var(--text); font: 650 .66rem/1.2 var(--mono); text-transform: uppercase; letter-spacing: .05em; }
+.base-pin.warn { --base-color: var(--warning); }
+.base-pin.alert { --base-color: var(--alert); }
+.base-pin i { flex: none; width: 28px; height: 28px; border: 2px solid var(--base-color); border-radius: 50%; box-shadow: 0 0 0 4px #00000059, inset 0 0 0 5px #00000040; }
+.base-pin span { padding: 3px 6px; border: 1px solid #4b5252; border-radius: 3px; background: #171e24e8; white-space: nowrap; }
+.base-pin strong { color: var(--accent); font-weight: 650; }
+.base-pin:hover span, .base-pin:focus-visible span { border-color: var(--base-color); }
+.legend-base { width: 9px; height: 9px; display: inline-block; border: 2px solid var(--good); border-radius: 50%; }
+.legend-base.warn { border-color: var(--warning); }
+.legend-base.alert { border-color: var(--alert); }
+.globe-icon { width: 15px; height: 15px; display: inline-block; position: relative; border: 1px solid currentColor; border-radius: 50%; }
+.globe-icon::before { position: absolute; content: ""; inset: -1px 3px; border: 1px solid currentColor; border-radius: 50%; }
 .map-pin { position: absolute; left: 0; top: 0; transform: var(--marker-position) translate(-50%, calc(-100% - 5px)); border: 1px solid currentColor; border-radius: 3px; padding: 3px 6px; background: #171e24; color: var(--accent); font: 650 .66rem/1.2 var(--mono); text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; box-shadow: 0 2px 8px #0b0d10a8; }
 .map-pin::after { content: ""; position: absolute; top: 100%; left: 50%; width: 1px; height: calc(5px + var(--marker-rise, 0px)); background: currentColor; opacity: .8; }
 .incident-pin { color: var(--alert); background: #30201e; }
