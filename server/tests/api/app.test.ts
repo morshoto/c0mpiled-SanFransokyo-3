@@ -119,4 +119,34 @@ describe("Hono REST API & Real-Time SSE Streaming", () => {
     controller.abort();
     await reader.cancel();
   });
+
+  it("serves OpenAPI spec at /openapi.json and interactive Swagger UI at /docs and /doc", async () => {
+    const orchestrator = new OrbitFoundryOrchestrator({
+      initialMode: "RULES",
+      autoStart: false,
+      respectThoughtDelays: false,
+    });
+    const app = createApp(orchestrator);
+
+    const specRes = await app.request("/openapi.json");
+    expect(specRes.status).toBe(200);
+    const spec = await specRes.json();
+    expect(spec.openapi).toBe("3.1.0");
+    expect(spec.info.title).toContain("ORBIT FOUNDRY");
+    expect(spec.paths["/health"]).toBeDefined();
+    expect(spec.paths["/api/state"]).toBeDefined();
+    expect(spec.paths["/api/dashboard"]).toBeDefined();
+    expect(spec.paths["/api/chaos"]).toBeDefined();
+    expect(spec.paths["/api/mode"]).toBeDefined();
+    expect(spec.paths["/api/events"]).toBeDefined();
+
+    for (const path of ["/docs", "/doc"]) {
+      const uiRes = await app.request(path);
+      expect(uiRes.status).toBe(200);
+      expect(uiRes.headers.get("content-type")).toContain("text/html");
+      const html = await uiRes.text();
+      expect(html).toContain("/openapi.json");
+      expect(html).toContain("SwaggerUIBundle");
+    }
+  });
 });

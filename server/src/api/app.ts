@@ -4,6 +4,7 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { ExecutionModeSchema } from "../domain/index.js";
 import type { OrbitFoundryOrchestrator } from "../orchestrator/index.js";
+import { openApiSpec, renderSwaggerHtml } from "./openapi.js";
 
 const ChaosRequestSchema = z.object({
   scenarioId: z.string().min(1).default("cooling_pump_failure"),
@@ -22,6 +23,10 @@ export function createApp(orchestrator: OrbitFoundryOrchestrator): Hono {
   const app = new Hono();
 
   app.use("/*", cors());
+
+  app.get("/openapi.json", (c) => c.json(openApiSpec));
+  app.get("/docs", (c) => c.html(renderSwaggerHtml("/openapi.json")));
+  app.get("/doc", (c) => c.html(renderSwaggerHtml("/openapi.json")));
 
   app.get("/health", (c) => {
     const snap = orchestrator.getSnapshot();
