@@ -1,12 +1,19 @@
 import {
   validateRunbookDag,
+  type OperatorConstraint,
   type Runbook,
   type WorldState,
 } from "../domain/index.js";
+import {
+  resolveMaxStagePctConstraint,
+  resolveMinBatteryConstraint,
+  resolvePriorityModeConstraint,
+} from "./constraints.js";
 
 export interface PolicyAuditOptions {
   world?: WorldState;
   isAdaptiveReplan?: boolean;
+  constraints?: OperatorConstraint[];
 }
 
 export interface PolicyAuditResult {
@@ -97,6 +104,63 @@ export function auditRunbookPolicy(
     missingChecks.push(
       "Missing INSPECTOR thermal and voltage clearance (VERIFY_THERMAL_AND_VOLTAGE)"
     );
+  }
+
+  // 6. Dynamic operator constraints enforcement
+  const constraints = options.constraints ?? [];
+  const minBatteryPct = resolveMinBatteryConstraint(constraints);
+  if (minBatteryPct !== null) {
+    const batterySteps = runbook.steps.filter(
+      (s) => s.action_type === "CHECK_BATTERY_RESERVE"
+    );
+    const satisfiesMinBattery = batterySteps.some((step) => {
+      const paramPct =
+        typeof step.params.min_pct === "number" ? step.params.min_pct : 0;
+      const precondPct = step.safety_preconditions
+        .filter((p) => p.type === "BATTERY_RESERVE_MIN_PCT")
+        .reduce((acc, p) => Math.max(acc, p.min_pct), 0);
+      return Math.max(paramPct, precondPct) >= minBatteryPct;
+    });
+    if (!satisfiesMinBattery) {
+      missingChecks.push(
+        `Operator constraint violated: CHECK_BATTERY_RESERVE must verify >= ${minBatteryPct}% reserve`
+      );
+    }
+  }
+
+  const maxStagePct = resolveMaxStagePctConstraint(constraints);
+  if (maxStagePct !== null) {
+    const stagedSteps = runbook.steps.filter(
+      (s) => s.action_type === "STAGED_REENERGIZE"
+    );
+    for (const step of stagedSteps) {
+      const stages = Array.isArray(step.params.stages_pct)
+        ? (step.params.stages_pct as number[])
+        : [40, 75, 100];
+      const maxRequested = stages.length > 0 ? Math.max(...stages) : 100;
+      if (maxRequested > maxStagePct) {
+        missingChecks.push(
+          `Operator constraint violated: STAGED_REENERGIZE stage ${maxRequested}% exceeds max ${maxStagePct}%`
+        );
+      }
+    }
+  }
+
+  const priorityMode = resolvePriorityModeConstraint(constraints);
+  if (priorityMode === "SAFETY_FIRST") {
+    const stagedStep = runbook.steps.find(
+      (s) => s.action_type === "STAGED_REENERGIZE"
+    );
+    if (stagedStep) {
+      const stages = Array.isArray(stagedStep.params.stages_pct)
+        ? (stagedStep.params.stages_pct as number[])
+        : [40, 75, 100];
+      if (stages.length < 3) {
+        missingChecks.push(
+          "Operator constraint SAFETY_FIRST requires at least 3 staged re-energization ramps"
+        );
+      }
+    }
   }
 
   const approved = missingChecks.length === 0;

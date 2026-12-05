@@ -7,8 +7,12 @@ import {
   type FactoryEvent,
   type FactoryEventType,
   type FieldDiagnosisResult,
+  type HumanApprovalDecision,
+  type IncidentRecord,
   type OperatorConstraint,
+  type PendingApproval,
   type PipelineStage,
+  type ReviewStatus,
   type Runbook,
   type TriageResult,
   type WorldState,
@@ -20,15 +24,23 @@ import {
   runTwinSandbox,
 } from "../sim/index.js";
 import type { AgentThoughtMessage, FactoryAgentAdapter } from "./adapter.js";
+import { resolveHumanApprovalConstraint } from "./constraints.js";
 import { auditRunbookPolicy } from "./reviewPolicy.js";
 
 export interface SoftwareFactoryPipelineOptions {
   adapter: FactoryAgentAdapter;
   maxRevisions?: number;
   maxAdaptiveReplans?: number;
+  requireHumanApproval?: boolean;
   respectThoughtDelays?: boolean;
   getConstraints?: () => OperatorConstraint[];
   onEvent?: (event: FactoryEvent) => void;
+}
+
+export interface HumanDecisionResult {
+  world: WorldState;
+  runbook: Runbook;
+  stage: PipelineStage;
 }
 
 export interface ProcessIncidentResult {
@@ -63,6 +75,7 @@ export class SoftwareFactoryPipeline {
   private adapter: FactoryAgentAdapter;
   private readonly maxRevisions: number;
   private readonly maxAdaptiveReplans: number;
+  private readonly requireHumanApproval: boolean;
   private readonly respectThoughtDelays: boolean;
   private readonly getConstraints?: () => OperatorConstraint[];
   private readonly onEvent?: (event: FactoryEvent) => void;
@@ -71,15 +84,26 @@ export class SoftwareFactoryPipeline {
   private eventSeq = 0;
   private runbooks: Runbook[] = [];
   private executor: RunbookExecutor | null = null;
+  private latestTriage: TriageResult | null = null;
   private latestDiagnosis: FieldDiagnosisResult | null = null;
   private adaptiveReplanCount = 0;
   private pendingAnomaly: string | null = null;
+  private pendingApprovalCtx: {
+    world: WorldState;
+    incident: IncidentRecord;
+    triage: TriageResult;
+    diagnosis: FieldDiagnosisResult;
+    runbook: Runbook;
+    approval: PendingApproval;
+    isAdaptiveReplan: boolean;
+  } | null = null;
   private readonly agentStatuses = new Map<AgentRole, AgentStatusState>();
 
   constructor(options: SoftwareFactoryPipelineOptions) {
     this.adapter = options.adapter;
     this.maxRevisions = options.maxRevisions ?? 3;
     this.maxAdaptiveReplans = options.maxAdaptiveReplans ?? 2;
+    this.requireHumanApproval = options.requireHumanApproval ?? false;
     this.respectThoughtDelays = options.respectThoughtDelays ?? false;
     this.getConstraints = options.getConstraints;
     this.onEvent = options.onEvent;
@@ -137,10 +161,60 @@ export class SoftwareFactoryPipeline {
     this.stage = "IDLE";
     this.runbooks = [];
     this.executor = null;
+    this.latestTriage = null;
     this.latestDiagnosis = null;
     this.adaptiveReplanCount = 0;
     this.pendingAnomaly = null;
+    this.pendingApprovalCtx = null;
     this.resetAgentStatuses();
+  }
+
+  getPendingApproval(): PendingApproval | null {
+    return this.pendingApprovalCtx
+      ? { ...this.pendingApprovalCtx.approval }
+      : null;
+  }
+
+  private shouldRequireHumanApproval(): boolean {
+    return (
+      this.requireHumanApproval ||
+      resolveHumanApprovalConstraint(this.currentConstraints())
+    );
+  }
+
+  private holdForHumanApproval(params: {
+    world: WorldState;
+    incident: IncidentRecord;
+    triage: TriageResult;
+    diagnosis: FieldDiagnosisResult;
+    runbook: Runbook;
+    isAdaptiveReplan: boolean;
+  }): PendingApproval {
+    const approval: PendingApproval = {
+      runbook_id: params.runbook.runbook_id,
+      version: params.runbook.version,
+      content_hash: params.runbook.content_hash,
+      requested_at: new Date().toISOString(),
+      summary: `Awaiting operator approval to execute Runbook v${params.runbook.version} (${params.runbook.steps.length} steps).`,
+    };
+    this.pendingApprovalCtx = {
+      ...params,
+      world: cloneWorldState(params.world),
+      approval,
+    };
+    this.setAgentStatus(
+      "PLANNER",
+      "WAITING_APPROVAL",
+      `Runbook v${params.runbook.version} awaiting human approval`
+    );
+    this.setAgentStatus(
+      "REVIEWER",
+      "WAITING_APPROVAL",
+      `Signed v${params.runbook.version}; waiting operator sign-off`
+    );
+    this.setStage("WAITING_HUMAN_APPROVAL", approval.summary);
+    this.emit("approval.requested", { ...approval });
+    return approval;
   }
 
   hasPendingAnomaly(): boolean {
@@ -237,6 +311,7 @@ export class SoftwareFactoryPipeline {
     this.executor = null;
     this.adaptiveReplanCount = 0;
     this.pendingAnomaly = null;
+    this.pendingApprovalCtx = null;
 
     const trace = this.createTraceCallbacks();
     const constraints = this.currentConstraints();
@@ -250,6 +325,7 @@ export class SoftwareFactoryPipeline {
       constraints,
       trace,
     });
+    this.latestTriage = triageOut.result;
     await this.emitThoughts(triageOut.thoughts);
 
     // Phase 1: Pre-Diagnosis (THERMAL & GRID immediately rush on-site without waiting for approval)
@@ -381,7 +457,10 @@ export class SoftwareFactoryPipeline {
       });
       await this.emitThoughts(reviewOut.thoughts);
 
-      const policy = auditRunbookPolicy(runbook, { world: currentWorld });
+      const policy = auditRunbookPolicy(runbook, {
+        world: currentWorld,
+        constraints: this.currentConstraints(),
+      });
       const finalApproved =
         reviewOut.decision.status === "APPROVED" && policy.approved;
 
@@ -430,13 +509,23 @@ export class SoftwareFactoryPipeline {
       );
     }
 
-    // Phase 4: Hand off approved & signed Runbook to single RunbookExecutor
-    this.installExecutor(approvedRunbook);
-
-    this.setStage(
-      "EXECUTING",
-      `Executing approved Runbook v${approvedRunbook.version}`
-    );
+    // Phase 4: Either pause at Human Approval Gate or dispatch directly to RunbookExecutor
+    if (this.shouldRequireHumanApproval()) {
+      this.holdForHumanApproval({
+        world: currentWorld,
+        incident,
+        triage: triageOut.result,
+        diagnosis: diagnosisOut.result,
+        runbook: approvedRunbook,
+        isAdaptiveReplan: false,
+      });
+    } else {
+      this.installExecutor(approvedRunbook);
+      this.setStage(
+        "EXECUTING",
+        `Executing approved Runbook v${approvedRunbook.version}`
+      );
+    }
 
     return {
       world: currentWorld,
@@ -445,6 +534,225 @@ export class SoftwareFactoryPipeline {
       runbooks: this.getRunbooks(),
       approvedRunbook,
     };
+  }
+
+  async submitHumanDecision(
+    runbookId: string,
+    decisionInput: HumanApprovalDecision
+  ): Promise<HumanDecisionResult> {
+    if (
+      this.stage !== "WAITING_HUMAN_APPROVAL" ||
+      !this.pendingApprovalCtx
+    ) {
+      throw new Error(
+        `Pipeline is not waiting for human approval (current stage: ${this.stage})`
+      );
+    }
+
+    if (this.pendingApprovalCtx.approval.runbook_id !== runbookId) {
+      throw new Error(
+        `Runbook "${runbookId}" does not match pending approval "${this.pendingApprovalCtx.approval.runbook_id}"`
+      );
+    }
+
+    const ctx = this.pendingApprovalCtx;
+    const comment = decisionInput.comment?.trim() ?? "";
+
+    this.emit("approval.resolved", {
+      runbook_id: runbookId,
+      version: ctx.runbook.version,
+      decision: decisionInput.decision,
+      comment,
+    });
+
+    if (decisionInput.decision === "APPROVE") {
+      this.pendingApprovalCtx = null;
+      this.installExecutor(ctx.runbook);
+      this.setStage(
+        "EXECUTING",
+        `Operator approved Runbook v${ctx.runbook.version}; executing`
+      );
+      if (ctx.isAdaptiveReplan) {
+        this.emit("execution.replan_applied", {
+          incident_id: ctx.incident.incident_id,
+          runbook_id: ctx.runbook.runbook_id,
+          version: ctx.runbook.version,
+          replan_count: this.adaptiveReplanCount,
+        });
+      }
+      return {
+        world: cloneWorldState(ctx.world),
+        runbook: ctx.runbook,
+        stage: this.stage,
+      };
+    }
+
+    // Operator REJECTED -> feed rejection comment & updated constraints back to PLANNER
+    this.pendingApprovalCtx = null;
+    const trace = this.createTraceCallbacks();
+    const humanFeedback: ReviewStatus = {
+      status: "REJECTED",
+      reviewer_comment:
+        comment.length > 0
+          ? `Operator rejected Runbook v${ctx.runbook.version}: ${comment}`
+          : `Operator rejected Runbook v${ctx.runbook.version} and requested revision.`,
+      missing_checks: [comment || "Operator requested Runbook revision"],
+      approved_hash: null,
+      reviewed_at: new Date().toISOString(),
+    };
+
+    let previousRunbook: Runbook = {
+      ...ctx.runbook,
+      review_status: humanFeedback,
+    };
+    let approvedRunbook: Runbook | null = null;
+
+    for (let attempt = 1; attempt <= this.maxRevisions; attempt++) {
+      const version = this.runbooks.length + 1;
+      this.setStage(
+        "REPLANNING",
+        `PLANNER revising Runbook to v${version} after operator feedback`
+      );
+      this.setAgentStatus(
+        "PLANNER",
+        "PLANNING",
+        `Incorporating operator feedback into Runbook v${version}`
+      );
+
+      const planOut = await this.adapter.planRunbook({
+        world: ctx.world,
+        incident: ctx.incident,
+        triage: ctx.triage,
+        diagnosis: ctx.diagnosis,
+        version,
+        previousRunbook,
+        previousFeedback: previousRunbook.review_status,
+        constraints: this.currentConstraints(),
+        trace,
+      });
+      await this.emitThoughts(planOut.thoughts);
+
+      let runbook = createRunbook({
+        runbook_id: `rb-${ctx.incident.incident_id}-v${version}`,
+        incident_id: ctx.incident.incident_id,
+        version,
+        steps: planOut.steps,
+      });
+      this.emit("runbook.created", {
+        runbook_id: runbook.runbook_id,
+        version: runbook.version,
+        content_hash: runbook.content_hash,
+        rationale: planOut.rationale,
+        runbook,
+      });
+
+      this.setStage("SANDBOX_TESTING", `Testing revised Runbook v${version}`);
+      const sandboxResult = runTwinSandbox(ctx.world, runbook);
+      runbook = { ...runbook, sandbox_test_result: sandboxResult };
+      this.emit("runbook.tested", {
+        runbook_id: runbook.runbook_id,
+        version: runbook.version,
+        sandbox_test_result: sandboxResult,
+      });
+
+      this.setStage("REVIEW", `REVIEWER auditing revised Runbook v${version}`);
+      this.setAgentStatus("REVIEWER", "REVIEWING", `Auditing Runbook v${version}`);
+      const reviewOut = await this.adapter.reviewRunbook({
+        world: ctx.world,
+        incident: ctx.incident,
+        diagnosis: ctx.diagnosis,
+        runbook,
+        sandboxResult,
+        constraints: this.currentConstraints(),
+        trace,
+      });
+      await this.emitThoughts(reviewOut.thoughts);
+
+      const policy = auditRunbookPolicy(runbook, {
+        world: ctx.world,
+        isAdaptiveReplan: ctx.isAdaptiveReplan,
+        constraints: this.currentConstraints(),
+      });
+      const finalApproved =
+        reviewOut.decision.status === "APPROVED" && policy.approved;
+      const missingChecks = Array.from(
+        new Set([...reviewOut.decision.missing_checks, ...policy.missingChecks])
+      );
+
+      runbook = {
+        ...runbook,
+        review_status: {
+          status: finalApproved ? "APPROVED" : "REJECTED",
+          reviewer_comment: finalApproved
+            ? reviewOut.decision.reviewer_comment || policy.summary
+            : reviewOut.decision.reviewer_comment || policy.summary,
+          missing_checks: finalApproved ? [] : missingChecks,
+          approved_hash: finalApproved ? runbook.content_hash : null,
+          reviewed_at: new Date().toISOString(),
+        },
+      };
+
+      this.runbooks.push(runbook);
+      this.emit("runbook.reviewed", {
+        runbook_id: runbook.runbook_id,
+        version: runbook.version,
+        review_status: runbook.review_status,
+      });
+
+      if (finalApproved) {
+        approvedRunbook = runbook;
+        break;
+      }
+      previousRunbook = runbook;
+    }
+
+    if (!approvedRunbook) {
+      this.setAgentStatus("PLANNER", "BLOCKED", "Revision after rejection failed");
+      throw new Error("Failed to synthesize approved Runbook after operator rejection");
+    }
+
+    if (this.shouldRequireHumanApproval()) {
+      this.holdForHumanApproval({
+        world: ctx.world,
+        incident: ctx.incident,
+        triage: ctx.triage,
+        diagnosis: ctx.diagnosis,
+        runbook: approvedRunbook,
+        isAdaptiveReplan: ctx.isAdaptiveReplan,
+      });
+    } else {
+      this.installExecutor(approvedRunbook);
+      this.setStage("EXECUTING", `Executing revised Runbook v${approvedRunbook.version}`);
+    }
+
+    return {
+      world: cloneWorldState(ctx.world),
+      runbook: approvedRunbook,
+      stage: this.stage,
+    };
+  }
+
+  async replanWithInstruction(
+    world: WorldState,
+    instruction: string
+  ): Promise<{ world: WorldState; runbook: Runbook; stage: PipelineStage }> {
+    if (this.stage === "WAITING_HUMAN_APPROVAL" && this.pendingApprovalCtx) {
+      return this.submitHumanDecision(this.pendingApprovalCtx.approval.runbook_id, {
+        decision: "REJECT",
+        comment: instruction,
+      });
+    }
+    if (this.stage === "EXECUTING" && this.executor) {
+      const replanned = await this.triggerAdaptiveReplan(world, instruction);
+      return {
+        world: replanned.world,
+        runbook: replanned.approvedRunbook,
+        stage: this.stage,
+      };
+    }
+    throw new Error(
+      `Cannot replan in stage ${this.stage}; an active incident must be executing or waiting approval`
+    );
   }
 
   detectExecutionAnomaly(world: WorldState): string | null {
@@ -628,6 +936,7 @@ export class SoftwareFactoryPipeline {
       const policy = auditRunbookPolicy(runbook, {
         world: currentWorld,
         isAdaptiveReplan: true,
+        constraints: this.currentConstraints(),
       });
       const finalApproved =
         reviewOut.decision.status === "APPROVED" && policy.approved;
@@ -681,17 +990,33 @@ export class SoftwareFactoryPipeline {
       );
     }
 
-    this.installExecutor(approvedRunbook);
-    this.setStage(
-      "EXECUTING",
-      `Executing adaptive recovery Runbook v${approvedRunbook.version}`
-    );
-    this.emit("execution.replan_applied", {
-      incident_id: incident.incident_id,
-      runbook_id: approvedRunbook.runbook_id,
-      version: approvedRunbook.version,
-      replan_count: this.adaptiveReplanCount,
-    });
+    if (this.shouldRequireHumanApproval()) {
+      this.holdForHumanApproval({
+        world: currentWorld,
+        incident,
+        triage: this.latestTriage ?? {
+          urgency: "CRITICAL",
+          probable_cause: "ADAPTIVE_RECOVERY",
+          field_diagnosis_required: false,
+          summary: anomalyReason,
+        },
+        diagnosis: fallbackDiagnosis,
+        runbook: approvedRunbook,
+        isAdaptiveReplan: true,
+      });
+    } else {
+      this.installExecutor(approvedRunbook);
+      this.setStage(
+        "EXECUTING",
+        `Executing adaptive recovery Runbook v${approvedRunbook.version}`
+      );
+      this.emit("execution.replan_applied", {
+        incident_id: incident.incident_id,
+        runbook_id: approvedRunbook.runbook_id,
+        version: approvedRunbook.version,
+        replan_count: this.adaptiveReplanCount,
+      });
+    }
 
     return {
       world: currentWorld,
@@ -725,12 +1050,16 @@ export class SoftwareFactoryPipeline {
     }
 
     const compute = world.buildings.compute_block_a;
+    const expectedTargetGpus =
+      compute.stagedPowerLimitPct > 0
+        ? Math.round(compute.gpuTotal * (compute.stagedPowerLimitPct / 100))
+        : compute.gpuTotal;
     if (
       compute.coolingPumpStatus === "NOMINAL" &&
       compute.inspectorCleared &&
       !compute.powerIsolated &&
       compute.temperatureC <= compute.safeResumeTempC &&
-      compute.gpuAvailable >= compute.gpuTotal
+      compute.gpuAvailable >= expectedTargetGpus
     ) {
       const next = cloneWorldState(world);
       if (next.activeIncident) {

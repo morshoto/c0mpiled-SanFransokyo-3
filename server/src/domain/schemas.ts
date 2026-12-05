@@ -40,6 +40,7 @@ export const PipelineStageSchema = z.enum([
   "SANDBOX_TESTING",
   "REVIEW",
   "REPLANNING",
+  "WAITING_HUMAN_APPROVAL",
   "EXECUTING",
   "ADAPTIVE_REPLANNING",
   "COOLING_RECOVERY",
@@ -400,6 +401,36 @@ export const ExecutionProgressSchema = z.object({
 });
 export type ExecutionProgress = z.infer<typeof ExecutionProgressSchema>;
 
+export const HumanApprovalDecisionSchema = z.object({
+  decision: z.enum(["APPROVE", "REJECT"]),
+  comment: z.string().optional(),
+});
+export type HumanApprovalDecision = z.infer<typeof HumanApprovalDecisionSchema>;
+
+export const PendingApprovalSchema = z.object({
+  runbook_id: z.string().min(1),
+  version: z.number().int().positive(),
+  content_hash: z.string().min(1),
+  requested_at: z.string(),
+  summary: z.string(),
+});
+export type PendingApproval = z.infer<typeof PendingApprovalSchema>;
+
+export const ChatToolCallSummarySchema = z.object({
+  tool: z.string().min(1),
+  summary: z.string(),
+});
+export type ChatToolCallSummary = z.infer<typeof ChatToolCallSummarySchema>;
+
+export const ChatMessageSchema = z.object({
+  id: z.string().min(1),
+  sender: z.enum(["OPERATOR", "COMMANDER"]),
+  message: z.string().min(1),
+  timestamp: z.string(),
+  tool_calls: z.array(ChatToolCallSummarySchema).default([]),
+});
+export type ChatMessage = z.infer<typeof ChatMessageSchema>;
+
 export const FactoryEventTypeSchema = z.enum([
   "world.tick",
   "agent.status",
@@ -417,6 +448,11 @@ export const FactoryEventTypeSchema = z.enum([
   "execution.anomaly_detected",
   "execution.replan_started",
   "execution.replan_applied",
+  "approval.requested",
+  "approval.resolved",
+  "operator.chat",
+  "agent.reply",
+  "policy.updated",
 ]);
 export type FactoryEventType = z.infer<typeof FactoryEventTypeSchema>;
 

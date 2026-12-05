@@ -1,5 +1,9 @@
 import { createFactoryToolHandlers } from "../agents/tools.js";
-import type { FieldAgentRole, RunbookStep } from "../domain/index.js";
+import type {
+  FieldAgentRole,
+  OperatorConstraint,
+  RunbookStep,
+} from "../domain/index.js";
 import type {
   AdapterDiagnosisOutput,
   AdapterPlanOutput,
@@ -12,7 +16,25 @@ import type {
   ReviewContext,
   TriageContext,
 } from "../factory/adapter.js";
+import {
+  resolveMaxStagePctConstraint,
+  resolveMinBatteryConstraint,
+  resolvePriorityModeConstraint,
+} from "../factory/constraints.js";
 import { auditRunbookPolicy } from "../factory/reviewPolicy.js";
+
+function buildStagedRamp(
+  maxStagePct: number,
+  gentle: boolean
+): number[] {
+  const cap = Math.min(100, Math.max(25, Math.round(maxStagePct)));
+  const raw = gentle
+    ? [Math.round(cap * 0.3), Math.round(cap * 0.6), Math.round(cap * 0.85), cap]
+    : [Math.round(cap * 0.4), Math.round(cap * 0.75), cap];
+  return Array.from(new Set(raw.map((v) => Math.max(15, Math.min(cap, v))))).sort(
+    (a, b) => a - b
+  );
+}
 
 function buildCoolingRunbookV1(): RunbookStep[] {
   return [
@@ -81,8 +103,16 @@ function buildCoolingRunbookV1(): RunbookStep[] {
   ];
 }
 
-function buildCoolingRunbookV2(): RunbookStep[] {
-  return [
+function buildCoolingRunbookV2(
+  constraints: OperatorConstraint[] = [],
+  currentBatteryPct = 76
+): RunbookStep[] {
+  const minBatteryPct = resolveMinBatteryConstraint(constraints) ?? 25;
+  const maxStagePct = resolveMaxStagePctConstraint(constraints) ?? 100;
+  const priorityMode = resolvePriorityModeConstraint(constraints);
+  const stages = buildStagedRamp(maxStagePct, priorityMode === "SAFETY_FIRST");
+
+  const steps: RunbookStep[] = [
     {
       step_id: "step_1_isolate",
       assigned_agent: "GRID",
@@ -121,17 +151,34 @@ function buildCoolingRunbookV2(): RunbookStep[] {
         },
       ],
     },
+  ];
+
+  let batteryDep = "step_3_replace_pump";
+  if (currentBatteryPct < minBatteryPct + 5) {
+    steps.push({
+      step_id: "step_3b_recharge_battery",
+      assigned_agent: "GRID",
+      action_type: "RECHARGE_BATTERY_BUFFER",
+      target_building: "solar_array",
+      params: { target_pct: Math.min(90, Math.max(40, minBatteryPct + 10)) },
+      depends_on: ["step_3_replace_pump"],
+      safety_preconditions: [],
+    });
+    batteryDep = "step_3b_recharge_battery";
+  }
+
+  steps.push(
     {
       step_id: "step_4_check_battery",
       assigned_agent: "GRID",
       action_type: "CHECK_BATTERY_RESERVE",
       target_building: "solar_array",
-      params: { min_pct: 25 },
-      depends_on: ["step_3_replace_pump"],
+      params: { min_pct: minBatteryPct },
+      depends_on: [batteryDep],
       safety_preconditions: [
         {
           type: "BATTERY_RESERVE_MIN_PCT",
-          min_pct: 25,
+          min_pct: minBatteryPct,
         },
       ],
     },
@@ -140,7 +187,7 @@ function buildCoolingRunbookV2(): RunbookStep[] {
       assigned_agent: "GRID",
       action_type: "STAGED_REENERGIZE",
       target_building: "compute_block_a",
-      params: { stages_pct: [40, 75, 100] },
+      params: { stages_pct: stages },
       depends_on: ["step_4_check_battery"],
       safety_preconditions: [
         {
@@ -158,8 +205,10 @@ function buildCoolingRunbookV2(): RunbookStep[] {
       params: {},
       depends_on: ["step_5_staged_reenergize"],
       safety_preconditions: [],
-    },
-  ];
+    }
+  );
+
+  return steps;
 }
 
 export class RulesAgentAdapter implements FactoryAgentAdapter {
@@ -282,7 +331,7 @@ export class RulesAgentAdapter implements FactoryAgentAdapter {
       constraints: ctx.constraints,
       trace: ctx.trace,
     });
-    plannerTools.inspectActiveConstraints();
+    const activeConstraints = plannerTools.inspectActiveConstraints();
 
     if (ctx.version === 1) {
       return {
@@ -299,17 +348,20 @@ export class RulesAgentAdapter implements FactoryAgentAdapter {
       };
     }
 
-    const v2Steps = buildCoolingRunbookV2();
+    const v2Steps = buildCoolingRunbookV2(
+      activeConstraints.constraints,
+      ctx.world.powerGrid.batteryReservePct
+    );
     plannerTools.previewRunbookInSandbox({ steps: v2Steps });
 
     return {
       steps: v2Steps,
       rationale:
-        "Revision v2: addressed Reviewer findings by inserting CHECK_BATTERY_RESERVE and replacing FULL_REENERGIZE with STAGED_REENERGIZE (40% -> 75% -> 100%).",
+        `Revision v${ctx.version}: addressed Reviewer and operator constraints with battery reserve check and staged re-energization.`,
       thoughts: [
         {
           agent: "PLANNER",
-          message: `Revising Runbook to v${ctx.version} based on Reviewer rejection: previewed in Twin Sandbox with battery check and staged 40/75/100% power ramp.`,
+          message: `Revising Runbook to v${ctx.version} honoring Reviewer feedback and ${activeConstraints.constraints.length} operator constraint(s); previewed in Twin Sandbox.`,
         },
       ],
     };
@@ -323,9 +375,12 @@ export class RulesAgentAdapter implements FactoryAgentAdapter {
       constraints: ctx.constraints,
       trace: ctx.trace,
     });
-    reviewerTools.inspectActiveConstraints();
+    const activeConstraints = reviewerTools.inspectActiveConstraints();
 
-    const policy = auditRunbookPolicy(ctx.runbook, { world: ctx.world });
+    const policy = auditRunbookPolicy(ctx.runbook, {
+      world: ctx.world,
+      constraints: activeConstraints.constraints,
+    });
 
     if (!policy.approved) {
       return {
@@ -370,13 +425,13 @@ export class RulesAgentAdapter implements FactoryAgentAdapter {
     const warehouse = plannerTools.inspectWarehouseInventory();
     const activeConstraints = plannerTools.inspectActiveConstraints();
 
-    const minBatteryConstraint = activeConstraints.constraints.find(
-      (c) => c.type === "MIN_BATTERY_RESERVE_PCT" && typeof c.value === "number"
-    );
     const minBatteryPct =
-      typeof minBatteryConstraint?.value === "number"
-        ? minBatteryConstraint.value
-        : 25;
+      resolveMinBatteryConstraint(activeConstraints.constraints) ?? 25;
+    const maxStagePct =
+      resolveMaxStagePctConstraint(activeConstraints.constraints) ?? 100;
+    const priorityMode = resolvePriorityModeConstraint(
+      activeConstraints.constraints
+    );
 
     const compute = ctx.world.buildings.compute_block_a;
     const solarDegraded = ctx.world.buildings.solar_array.efficiency < 0.7;
@@ -490,7 +545,10 @@ export class RulesAgentAdapter implements FactoryAgentAdapter {
       ],
     });
 
-    const stages = solarDegraded ? [30, 60, 100] : [40, 75, 100];
+    const stages = buildStagedRamp(
+      maxStagePct,
+      solarDegraded || priorityMode === "SAFETY_FIRST"
+    );
     steps.push({
       step_id: "replan_staged_reenergize",
       assigned_agent: "GRID",
