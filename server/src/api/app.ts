@@ -4,8 +4,10 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import {
   ExecutionModeSchema,
+  HumanApprovalDecisionSchema,
   MidExecutionFaultTypeSchema,
 } from "../domain/index.js";
+import { CreateConstraintInputSchema } from "../factory/constraints.js";
 import type { OrbitFoundryOrchestrator } from "../orchestrator/index.js";
 import { openApiSpec, renderSwaggerHtml } from "./openapi.js";
 
@@ -24,6 +26,14 @@ const ModeRequestSchema = z.object({
 const ControlRequestSchema = z.object({
   paused: z.boolean().optional(),
   speed: z.number().positive().max(10).optional(),
+});
+
+const ChatRequestSchema = z.object({
+  message: z.string().trim().min(1),
+});
+
+const ApprovalDecisionRequestSchema = HumanApprovalDecisionSchema.extend({
+  updatedConstraints: z.array(CreateConstraintInputSchema).optional(),
 });
 
 export function createApp(orchestrator: OrbitFoundryOrchestrator): Hono {
@@ -157,6 +167,100 @@ export function createApp(orchestrator: OrbitFoundryOrchestrator): Hono {
       return c.json({ error: "No replay recording available" }, 404);
     }
     return c.json(recording);
+  });
+
+  app.get("/api/policies/constraints", (c) => {
+    return c.json({ constraints: orchestrator.listConstraints() });
+  });
+
+  app.post("/api/policies/constraints", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = CreateConstraintInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid constraint payload", details: parsed.error.issues },
+        400
+      );
+    }
+    const constraint = orchestrator.addConstraint(parsed.data);
+    return c.json(
+      {
+        ok: true,
+        constraint,
+        constraints: orchestrator.listConstraints(),
+      },
+      201
+    );
+  });
+
+  app.delete("/api/policies/constraints/:id", (c) => {
+    const id = c.req.param("id");
+    const removed = orchestrator.removeConstraint(id);
+    if (!removed) {
+      return c.json({ error: `Constraint "${id}" not found` }, 404);
+    }
+    return c.json({
+      ok: true,
+      deleted: id,
+      constraints: orchestrator.listConstraints(),
+    });
+  });
+
+  app.post("/api/approvals/:runbookId/decision", async (c) => {
+    const runbookId = c.req.param("runbookId");
+    const body = await c.req.json().catch(() => null);
+    const parsed = ApprovalDecisionRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid approval decision payload", details: parsed.error.issues },
+        400
+      );
+    }
+
+    try {
+      const result = await orchestrator.submitApprovalDecision(
+        runbookId,
+        { decision: parsed.data.decision, comment: parsed.data.comment },
+        parsed.data.updatedConstraints
+      );
+      return c.json({
+        ok: true,
+        decision: parsed.data.decision,
+        runbook: result.runbook,
+        stage: result.stage,
+        snapshot: orchestrator.getSnapshot(),
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Failed to submit approval decision";
+      const status = message.toLowerCase().includes("does not match") ? 404 : 409;
+      return c.json({ error: message }, status);
+    }
+  });
+
+  app.get("/api/agent/chat", (c) => {
+    return c.json({ history: orchestrator.getChatHistory() });
+  });
+
+  app.post("/api/agent/chat", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = ChatRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid chat message payload", details: parsed.error.issues },
+        400
+      );
+    }
+
+    const reply = await orchestrator.chatWithCommander(parsed.data.message);
+    const snap = orchestrator.getSnapshot();
+    return c.json({
+      ok: true,
+      reply,
+      history: snap.chatHistory,
+      constraints: snap.constraints,
+      pipelineStage: snap.pipelineStage,
+    });
   });
 
   app.get("/api/events", (c) => {

@@ -14,6 +14,7 @@ export const AGENT_PROMPT_FILES = {
   PLANNER: "planner.md",
   ADAPTIVE_REPLAN: "adaptive-replan.md",
   REVIEWER: "reviewer.md",
+  COMMANDER: "commander.md",
 } as const;
 
 export type AgentPromptRole = keyof typeof AGENT_PROMPT_FILES;
@@ -40,4 +41,5 @@ export const AGENT_INSTRUCTIONS: Record<AgentPromptRole, string> = {
   PLANNER: loadAgentPrompt("PLANNER"),
   ADAPTIVE_REPLAN: loadAgentPrompt("ADAPTIVE_REPLAN"),
   REVIEWER: loadAgentPrompt("REVIEWER"),
+  COMMANDER: loadAgentPrompt("COMMANDER"),
 };

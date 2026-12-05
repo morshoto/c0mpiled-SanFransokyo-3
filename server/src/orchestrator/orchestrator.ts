@@ -1,19 +1,26 @@
+import { CommanderAgent } from "../agents/commanderAgent.js";
 import {
   type AgentRole,
   type AgentStatusState,
+  type ChatMessage,
   type EconomicsSample,
   type ExecutionMode,
   type FactoryEvent,
   type FactoryEventType,
+  type HumanApprovalDecision,
   type IncidentRecord,
   type MidExecutionFaultRecord,
   type MidExecutionFaultType,
+  type OperatorConstraint,
+  type PendingApproval,
   type PipelineStage,
   type Runbook,
   type WorldState,
 } from "../domain/index.js";
 import {
+  PolicyConstraintStore,
   SoftwareFactoryPipeline,
+  type CreateConstraintInput,
   type FactoryAgentAdapter,
 } from "../factory/index.js";
 import {
@@ -43,6 +50,9 @@ export interface OrchestratorSnapshot {
   world: WorldState;
   agents: Record<AgentRole, AgentStatusState>;
   runbooks: Runbook[];
+  constraints: OperatorConstraint[];
+  pendingApproval: PendingApproval | null;
+  chatHistory: ChatMessage[];
   availableScenarios: Array<{ id: string; title: string; summary: string }>;
   recentEvents: FactoryEvent[];
 }
@@ -70,9 +80,11 @@ export interface OrbitFoundryOrchestratorOptions {
   tickIntervalMs?: number;
   autoStart?: boolean;
   respectThoughtDelays?: boolean;
+  requireHumanApproval?: boolean;
   incidentRegistry?: IncidentRegistry;
   replayRecording?: ReplayRecording;
   liveAdapter?: LiveAgentAdapter;
+  commanderAgent?: CommanderAgent;
 }
 
 const MAX_EVENT_BUFFER = 200;
@@ -94,6 +106,8 @@ export class OrbitFoundryOrchestrator {
   private readonly subscribers = new Set<EventSubscriber>();
 
   private recorderAdapter: SessionRecorderAdapter;
+  private readonly constraintStore = new PolicyConstraintStore();
+  private readonly commander: CommanderAgent;
   private pipeline: SoftwareFactoryPipeline;
   private processingIncident = false;
   private replanningInProgress = false;
@@ -110,6 +124,7 @@ export class OrbitFoundryOrchestrator {
       new LiveAgentAdapter({
         fallbackAdapter: new ReplayAgentAdapter(this.defaultReplayRecording),
       });
+    this.commander = options.commanderAgent ?? new CommanderAgent();
 
     this.world = createInitialWorldState();
     this.recorderAdapter = new SessionRecorderAdapter(
@@ -118,7 +133,9 @@ export class OrbitFoundryOrchestrator {
     this.pipeline = new SoftwareFactoryPipeline({
       adapter: this.recorderAdapter,
       maxRevisions: 4,
+      requireHumanApproval: options.requireHumanApproval ?? false,
       respectThoughtDelays: this.respectThoughtDelays,
+      getConstraints: () => this.constraintStore.list(),
       onEvent: (evt) => this.broadcast(evt),
     });
 
@@ -212,6 +229,8 @@ export class OrbitFoundryOrchestrator {
     this.processingIncident = false;
     this.replanningInProgress = false;
     this.pipeline.reset();
+    this.constraintStore.clear();
+    this.commander.reset();
     this.recorderAdapter.resetRecording();
     this.eventBuffer.length = 0;
     this.emit("world.tick", {
@@ -326,6 +345,111 @@ export class OrbitFoundryOrchestrator {
     }
   }
 
+  listConstraints(): OperatorConstraint[] {
+    return this.constraintStore.list();
+  }
+
+  addConstraint(input: CreateConstraintInput): OperatorConstraint {
+    const constraint = this.constraintStore.add(input);
+    this.emit("policy.updated", {
+      action: "ADDED",
+      constraint,
+      constraints: this.constraintStore.list(),
+    });
+    return constraint;
+  }
+
+  removeConstraint(id: string): boolean {
+    const removed = this.constraintStore.remove(id);
+    if (removed) {
+      this.emit("policy.updated", {
+        action: "REMOVED",
+        constraint_id: id,
+        constraints: this.constraintStore.list(),
+      });
+    }
+    return removed;
+  }
+
+  async submitApprovalDecision(
+    runbookId: string,
+    decision: HumanApprovalDecision,
+    updatedConstraints?: CreateConstraintInput[]
+  ): Promise<{ runbook: Runbook; stage: PipelineStage }> {
+    if (updatedConstraints && updatedConstraints.length > 0) {
+      for (const c of updatedConstraints) {
+        this.addConstraint(c);
+      }
+    }
+    const result = await this.pipeline.submitHumanDecision(runbookId, decision);
+    this.world = result.world;
+    return { runbook: result.runbook, stage: result.stage };
+  }
+
+  getChatHistory(): ChatMessage[] {
+    return this.commander.getHistory();
+  }
+
+  async chatWithCommander(message: string): Promise<ChatMessage> {
+    this.emit("operator.chat", {
+      sender: "OPERATOR",
+      message,
+    });
+
+    const reply = await this.commander.respond({
+      mode: this.mode,
+      message,
+      world: cloneWorldState(this.world),
+      pipelineStage: this.pipeline.getStage(),
+      runbooks: this.pipeline.getRunbooks(),
+      constraints: this.constraintStore.list(),
+      actions: {
+        addConstraint: (input) => this.addConstraint(input),
+        setHumanApprovalGate: (enabled, note) =>
+          this.addConstraint({
+            type: "REQUIRE_HUMAN_APPROVAL",
+            value: enabled,
+            note,
+            created_by: "COMMANDER_AGENT",
+          }),
+        requestReplan: async (instruction) => {
+          try {
+            const res = await this.pipeline.replanWithInstruction(
+              this.world,
+              instruction
+            );
+            this.world = res.world;
+            return {
+              triggered: true,
+              detail: `Synthesized Runbook v${res.runbook.version} (${res.stage}) following directive.`,
+              runbook_id: res.runbook.runbook_id,
+            };
+          } catch (err) {
+            return {
+              triggered: false,
+              detail:
+                err instanceof Error ? err.message : "Unable to replan right now",
+            };
+          }
+        },
+      },
+      trace: {
+        onToolCalled: (evt) => this.emit("agent.tool_called", { ...evt }),
+        onToolResult: (evt) =>
+          this.emit("agent.tool_result", {
+            agent: evt.agent,
+            tool: evt.tool,
+            ok: evt.ok,
+            summary: evt.summary,
+          }),
+        onHandoff: (evt) => this.emit("agent.handoff", { ...evt }),
+      },
+    });
+
+    this.emit("agent.reply", { ...reply });
+    return reply;
+  }
+
   getLatestRecording(): ReplayRecording | null {
     return this.recorderAdapter.getRecording() ?? this.defaultReplayRecording;
   }
@@ -339,6 +463,9 @@ export class OrbitFoundryOrchestrator {
       world: cloneWorldState(this.world),
       agents: this.pipeline.getAgentStatuses(),
       runbooks: this.pipeline.getRunbooks(),
+      constraints: this.constraintStore.list(),
+      pendingApproval: this.pipeline.getPendingApproval(),
+      chatHistory: this.commander.getHistory(),
       availableScenarios: this.registry.list().map((s) => ({
         id: s.id,
         title: s.title,

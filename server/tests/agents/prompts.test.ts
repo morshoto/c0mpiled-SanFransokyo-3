@@ -18,6 +18,7 @@ describe("Phase 1: Separate Markdown Agent Prompt Files", () => {
     "PLANNER",
     "ADAPTIVE_REPLAN",
     "REVIEWER",
+    "COMMANDER",
   ];
 
   it("stores each agent prompt in its own markdown file under server/prompts/", () => {

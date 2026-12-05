@@ -11,6 +11,7 @@ export const openApiSpec = {
     { name: "System", description: "Server health & metadata" },
     { name: "World & Dashboard", description: "Lunar city state, KPIs & SSE stream" },
     { name: "Operations & Chaos", description: "Trigger incidents, switch AI modes & control simulation" },
+    { name: "Commander & HITL", description: "Operator chat, dynamic policy constraints & human approval gate" },
     { name: "Replay", description: "Export recorded sessions for REPLAY mode" },
   ],
   paths: {
@@ -63,7 +64,7 @@ export const openApiSpec = {
         tags: ["World & Dashboard"],
         summary: "Real-time Server-Sent Events (SSE) stream",
         description:
-          "Streams initial `snapshot` followed by real-time events: `world.tick`, `agent.status`, `agent.thought`, `agent.tool_called`, `agent.tool_result`, `agent.handoff`, `incident.triggered`, `incident.resolved`, `factory.stage`, `runbook.created`, `runbook.tested`, `runbook.reviewed`, `runbook.step_updated`, `execution.anomaly_detected`, `execution.replan_started`, `execution.replan_applied`.",
+          "Streams initial `snapshot` followed by real-time events: `world.tick`, `agent.status`, `agent.thought`, `agent.tool_called`, `agent.tool_result`, `agent.handoff`, `incident.triggered`, `incident.resolved`, `factory.stage`, `runbook.created`, `runbook.tested`, `runbook.reviewed`, `runbook.step_updated`, `execution.anomaly_detected`, `execution.replan_started`, `execution.replan_applied`, `approval.requested`, `approval.resolved`, `operator.chat`, `agent.reply`, `policy.updated`.",
         responses: {
           "200": {
             description: "SSE stream",
@@ -206,6 +207,88 @@ export const openApiSpec = {
         responses: {
           "200": { description: "ReplayRecording JSON" },
           "404": { description: "No recording available" },
+        },
+      },
+    },
+    "/api/policies/constraints": {
+      get: {
+        tags: ["Commander & HITL"],
+        summary: "List active dynamic operator constraints",
+        responses: { "200": { description: "Active constraints list" } },
+      },
+      post: {
+        tags: ["Commander & HITL"],
+        summary: "Add an operator policy constraint",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              example: {
+                type: "MIN_BATTERY_RESERVE_PCT",
+                value: 45,
+                note: "Maintain >= 45% reserve",
+              },
+            },
+          },
+        },
+        responses: {
+          "201": { description: "Constraint added" },
+          "400": { description: "Invalid constraint payload" },
+        },
+      },
+    },
+    "/api/policies/constraints/{id}": {
+      delete: {
+        tags: ["Commander & HITL"],
+        summary: "Remove an operator policy constraint",
+        responses: {
+          "200": { description: "Constraint removed" },
+          "404": { description: "Constraint not found" },
+        },
+      },
+    },
+    "/api/approvals/{runbookId}/decision": {
+      post: {
+        tags: ["Commander & HITL"],
+        summary: "Approve or reject a Runbook paused at WAITING_HUMAN_APPROVAL",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              example: { decision: "APPROVE", comment: "Verified safe" },
+            },
+          },
+        },
+        responses: {
+          "200": { description: "Approval decision applied" },
+          "400": { description: "Invalid decision payload" },
+          "404": { description: "Runbook ID does not match pending approval" },
+          "409": { description: "Pipeline not awaiting human approval" },
+        },
+      },
+    },
+    "/api/agent/chat": {
+      get: {
+        tags: ["Commander & HITL"],
+        summary: "Get Commander Chat conversation history and tool call summaries",
+        responses: { "200": { description: "Chat history" } },
+      },
+      post: {
+        tags: ["Commander & HITL"],
+        summary: "Send a natural-language question or directive to the Commander Agent",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              example: {
+                message: "What is our battery headroom? Maintain at least 40% reserve.",
+              },
+            },
+          },
+        },
+        responses: {
+          "200": { description: "Commander reply with tool summaries" },
+          "400": { description: "Invalid chat payload" },
         },
       },
     },
