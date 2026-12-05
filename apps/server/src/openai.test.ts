@@ -106,12 +106,10 @@ describe("Managed Agents wire contract", () => {
     const turn = completed(id);
     transport(async (request) => {
       switch (`${request.method} ${new URL(request.url).pathname}`) {
-        case `GET ${path}/events`:
-          return events(turn);
         case `GET ${path}`:
           return Response.json({ id, status: "idle" });
         case `GET ${path}/turns`:
-          return Response.json({ data: [{ id: latestId, status: "completed", subagent_id: null, usage: turn.usage }], has_more: false });
+          return Response.json({ data: [{ id: submitted.mock.calls.length ? turn.turn_id : latestId, status: "completed", subagent_id: null, usage: turn.usage }], has_more: false });
         case `POST ${path}/events`:
           expect(request.headers.get("Idempotency-Key")).toBe(baseJob.id);
           submitted(await request.json());
@@ -127,6 +125,118 @@ describe("Managed Agents wire contract", () => {
         type: "agent.session.input.message", input: [{ role: "user", content: [{ type: "input_text", text: baseJob.input }] }],
       }] });
     } else expect(submitted).not.toHaveBeenCalled();
+  });
+
+  it("reads the current turn from REST when the response body disconnects after a receipt", async () => {
+    const id = "sess-review";
+    const path = `${sessionPath}/${id}`;
+    const turn = completed(id);
+    const previousTurnId = "turn-baseline";
+    const pending = { type: "function_call", turn_id: turn.turn_id, call_id: "call-1", name: "read_context", arguments: {} };
+    const submitted = vi.fn();
+    let disconnect = (): void => { throw new Error("Expected an open stream."); };
+    let reads = 0;
+    transport(async (request) => {
+      switch (`${request.method} ${new URL(request.url).pathname}`) {
+        case `GET ${path}`:
+          return Response.json({ id, status: "idle" });
+        case `GET ${path}/turns`:
+          return Response.json({ data: [{ id: previousTurnId, subagent_id: null }] });
+        case `GET ${path}/turns/${turn.turn_id}`:
+          return Response.json({ ...turn.turn, status: ++reads > 1 ? "completed" : "in_progress", usage: turn.usage });
+        case `GET ${path}/events`: {
+          const initial = await events(
+            { ...turn, type: "agent.session.turn.cancelled", turn_id: previousTurnId, turn: { ...turn.turn, id: previousTurnId } },
+            { ...turn, type: "agent.session.turn.created" },
+            { type: "agent.session.requires_action", session_id: id, session: { id, required_actions: [pending] } },
+          ).arrayBuffer();
+          const body = new ReadableStream({ start(controller) {
+            controller.enqueue(new Uint8Array(initial));
+            disconnect = () => controller.error(new TypeError("Response body disconnected."));
+          } });
+          return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+        }
+        case `POST ${path}/events`: {
+          const { events: [item] } = await request.json() as { events: [{ type: string }] };
+          submitted(item.type);
+          if (item.type === "agent.session.input.tool_result") disconnect();
+          return new Response(null, { status: 202 });
+        }
+        default:
+          throw new Error("Unexpected provider request.");
+      }
+    });
+    const turnHooks = hooks();
+    await expect(runProviderTurn(env, { ...baseJob, sessionId: id }, turnHooks)).resolves.toMatchObject({ input: 50, output: 20 });
+    expect(submitted.mock.calls).toEqual([["agent.session.input.message"], ["agent.session.input.tool_result"]]);
+    expect(turnHooks.dispatch).toHaveBeenCalledTimes(1);
+    expect(reads).toBe(2);
+  });
+
+  it("retries a still-pending receipt after a POST failure without rerunning the function", async () => {
+    const id = "sess-review";
+    const path = `${sessionPath}/${id}`;
+    const turn = completed(id);
+    const pending = { type: "function_call", turn_id: turn.turn_id, call_id: "call-1", name: "read_context", arguments: {} };
+    const session = { id, status: "requires_action", required_actions: [pending] };
+    const submissions: Array<{ key: string | null; body: unknown }> = [];
+    transport(async (request) => {
+      switch (`${request.method} ${new URL(request.url).pathname}`) {
+        case `POST ${sessionPath}`:
+          return events({ type: "agent.session.created", session }, { type: "agent.session.requires_action", session });
+        case `GET ${path}/turns/${turn.turn_id}`:
+          return Response.json({ ...turn.turn, status: submissions.length === 1 ? "waiting" : "completed", usage: turn.usage });
+        case `GET ${path}`:
+          return Response.json(session);
+        case `POST ${path}/events`:
+          submissions.push({ key: request.headers.get("Idempotency-Key"), body: await request.json() });
+          if (submissions.length === 1) return Response.json({ error: { message: "Unavailable" } }, { status: 503 });
+          return new Response(null, { status: 202 });
+        default:
+          throw new Error("Unexpected provider request.");
+      }
+    });
+    const turnHooks = hooks();
+    await expect(runProviderTurn(env, baseJob, turnHooks)).resolves.toMatchObject({ input: 50, output: 20 });
+    expect(turnHooks.dispatch).toHaveBeenCalledTimes(1);
+    expect(submissions).toHaveLength(2);
+    expect(submissions[1]).toEqual(submissions[0]);
+  });
+
+  it("reserves time to check the durable result if a stream stops emitting events", async () => {
+    const id = "sess-review";
+    const path = `${sessionPath}/${id}`;
+    const turn = completed(id);
+    const requests = vi.fn();
+    let interrupted = false;
+    transport(async (request) => {
+      const route = `${request.method} ${new URL(request.url).pathname}`;
+      requests(route);
+      switch (route) {
+        case `POST ${sessionPath}`: {
+          const initial = await events(
+            { type: "agent.session.created", session: { id } },
+            { ...turn, type: "agent.session.turn.created" },
+          ).arrayBuffer();
+          const body = new ReadableStream({ start(controller) {
+            controller.enqueue(new Uint8Array(initial));
+            request.signal.addEventListener("abort", () => {
+              interrupted = true;
+              controller.error(request.signal.reason);
+            }, { once: true });
+          } });
+          return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+        }
+        case `GET ${path}/turns/${turn.turn_id}`:
+          expect(interrupted).toBe(true);
+          expect(request.signal.aborted).toBe(false);
+          return Response.json({ ...turn.turn, status: "completed", usage: turn.usage });
+        default:
+          throw new Error("Unexpected provider request.");
+      }
+    });
+    await expect(runProviderTurn({ ...env, AI_TURN_TIMEOUT_MS: "1000" }, baseJob, hooks())).resolves.toMatchObject({ input: 50, output: 20 });
+    expect(requests.mock.calls).toEqual([[`POST ${sessionPath}`], [`GET ${path}/turns/${turn.turn_id}`]]);
   });
 
   it("leaves a session's existing turn alone when no input for this job was sent", async () => {

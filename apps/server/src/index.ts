@@ -4,16 +4,16 @@ import {
   type EngineCommand, type Mode, type Role, type RobotRole, type StreamTicket, type TestReport, type WorldEvent,
 } from "../../../packages/contracts/src/index.ts";
 import {
-  acceptCommand, advanceWorld, createWorld, revokePlan, snapshot,
+  acceptCommand, advanceWorld, createWorld, revokePlan, snapshot, THERMAL_RESUME_K,
 } from "../../../packages/sim/src/index.ts";
 import {
-  activatePlan, assemblePlan, authorizeStep, availableSteps, builtInDraft, hashCanonical, issueApproval, validatePlan,
+  activatePlan, assemblePlan, authorizeStep, availableSteps, builtInDraft, hashCanonical, issueApproval, operationScopes, validatePlan,
 } from "../../../packages/factory/src/index.ts";
 import {
   aiBudget, isProviderTransportError, providerError, runDecision, runProviderTurn, toolSchemas, toolsFor,
   type AiEnvironment, type PendingAction, type ProviderJob, type ToolName, type ToolResult, type Usage,
 } from "./openai.ts";
-import { createState, projectFrame, type AgentState, type Recording, type RoomState } from "./state.ts";
+import { createState, matchesReviewSelection, projectFrame, reviewInputKey, type AgentState, type Recording, type RoomState } from "./state.ts";
 
 interface Env extends AiEnvironment {
   GATEWAY_SECRET: string;
@@ -472,7 +472,7 @@ export class OrbitRoom extends DurableObject<Env> {
       this.enqueue("PLANNER", artifact.hash + ":submit", "Your draft passed the isolated tests. Read the report and use submit_for_review with that exact plan hash.");
     } else if (artifact.phase === "IN_REVIEW") {
       if (this.room.mode === "LIVE AI") {
-        this.enqueue("REVIEWER", artifact.hash + ":review", "Independently review the tested artifact and evidence. Read context, then approve both exact hashes if warranted or request changes.");
+        this.enqueue("REVIEWER", reviewInputKey(artifact), `Independently review tested version ${artifact.plan.version}. Read context, then approve or request changes with the returned reviewVersion and your reason.`);
       } else if (!this.factoryBusy) {
         this.factoryBusy = true;
         const id = this.room.id;
@@ -748,11 +748,10 @@ export class OrbitRoom extends DurableObject<Env> {
       return good({
         tick: current.tick, incident: current.incident, evidence: this.room.evidence, inventory: current.inventory,
         facilities: current.facilities.map(({ id, kind }) => ({ id, kind })),
-        operations: {
-          pump: "pump-alpha", spareStore: "warehouse-1", grid: "switchboard-1",
-          roleOps: { GRID: ["isolate", "reroute", "test_power", "resume_service"], CARGO: ["pickup", "deliver"], THERMAL: ["repair"], INSPECTOR: ["inspect"] },
-          dependencies: "Isolate before reroute and delivery. Cargo must pick up the part before delivery. Repair needs both reroute and delivery. Perform test power after replacement, then inspect the site, then resume commercial service once maxKelvin is at most 341 K (an explicit lte precondition).",
-        },
+        operations: operationScopes(current),
+        resumePrecondition: { field: "maxKelvin", op: "lte", value: THERMAL_RESUME_K },
+        review: role === "REVIEWER" && artifact?.phase === "IN_REVIEW" && artifact.reportHash
+          ? { reviewVersion: artifact.plan.version, planHash: artifact.hash, reportHash: artifact.reportHash } : null,
         artifact,
         ready: artifact && isRobot(role) ? availableSteps(artifact, current, role) : [],
       });
@@ -770,12 +769,16 @@ export class OrbitRoom extends DurableObject<Env> {
     }
     if (name === "approve_plan") {
       const parsed = toolSchemas.approve_plan.safeParse(args);
-      if (!parsed.success || artifact?.hash !== parsed.data.planHash || artifact.reportHash !== parsed.data.reportHash) return deny("Plan or test report hash mismatch.");
+      if (!parsed.success) return deny("Pass the reviewVersion from read_context and an approval reason of 3 to 2000 characters.");
+      if (!matchesReviewSelection(artifact, this.getRole(role).lastInputKey, parsed.data, true)) {
+        return deny("The approval selector does not match the tested artifact assigned to this turn. Read the current review context.");
+      }
       return this.approve(session, parsed.data.reason, signal);
     }
     if (name === "request_changes") {
       const parsed = toolSchemas.request_changes.safeParse(args);
-      if (!parsed.success || artifact?.hash !== parsed.data.planHash || artifact.phase !== "IN_REVIEW") return deny("There is no matching artifact under review.");
+      if (!parsed.success) return deny("Pass the reviewVersion from read_context and the defect that requires a new plan.");
+      if (!artifact || !matchesReviewSelection(artifact, this.getRole(role).lastInputKey, parsed.data, false)) return deny("There is no matching artifact under review.");
       this.invalidatePlan("REVISION_REQUIRED", parsed.data.reason);
       return good({ planHash: artifact.hash });
     }

@@ -1,4 +1,4 @@
-import { draftSchema, planSchema } from "../../contracts/src/index.ts";
+import { draftSchema, OPS, planSchema } from "../../contracts/src/index.ts";
 import type { Draft, Operation, RecoveryPlan, RecoveryStep, RobotRole, StepStatus, WorldSnapshot } from "../../contracts/src/index.ts";
 import { PART_PRICE_USD, THERMAL_RESUME_K } from "../../sim/src/index.ts";
 
@@ -23,6 +23,17 @@ const requiredDependencies: Partial<Record<Operation, Operation[]>> = {
   inspect: ["test_power"],
   resume_service: ["inspect"],
 };
+
+function allowedTargets(op: Operation, world: WorldSnapshot): string[] {
+  const kind = op === "pickup" ? "warehouse" : op === "reroute" ? "switchboard" : "pump";
+  return world.facilities.filter((facility) => facility.kind === kind
+    && (kind !== "pump" || facility.id === world.incident?.targetId)).map(({ id }) => id);
+}
+
+export function operationScopes(world: WorldSnapshot) {
+  return OPS.map((op) => ({ op, role: operationRoles[op], targetIds: allowedTargets(op, world),
+    requires: requiredDependencies[op] ?? [] }));
+}
 
 function canonicalJson(value: unknown, depth = 0): string {
   if (depth > 64) throw new TypeError("Artifact exceeds the JSON nesting limit");
@@ -89,11 +100,7 @@ function graphIssues(plan: RecoveryPlan, world: WorldSnapshot): string[] {
   for (const step of plan.steps) {
     if (Object.hasOwn(Object.prototype, step.id) || step.id === "prototype") issues.push(`Reserved step ID: ${step.id}`);
     if (step.role !== operationRoles[step.op]) issues.push(`${step.id}: ${step.role} cannot perform ${step.op}`);
-    const facility = world.facilities.find(({ id }) => id === step.targetId);
-    const scopeAllowed = step.op === "pickup" ? facility?.kind === "warehouse"
-      : step.op === "reroute" ? facility?.kind === "switchboard"
-      : facility?.kind === "pump" && step.targetId === world.incident?.targetId;
-    if (!scopeAllowed) issues.push(`${step.id}: ${step.targetId} is outside the operation scope`);
+    if (!allowedTargets(step.op, world).includes(step.targetId)) issues.push(`${step.id}: ${step.targetId} is outside the operation scope`);
     if (new Set(step.dependsOn).size !== step.dependsOn.length) issues.push(`${step.id}: dependencies must be unique`);
     for (const dependency of step.dependsOn) {
       if (!stepsById.has(dependency)) issues.push(`${step.id}: unknown dependency ${dependency}`);

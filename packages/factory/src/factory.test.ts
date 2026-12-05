@@ -4,7 +4,7 @@ import type { PlanArtifact, RecoveryPlan, StepStatus, TestReport } from "../../c
 import { acceptCommand, advanceWorld, createWorld, PART_PRICE_USD, snapshot } from "../../sim/src/index.ts";
 import type { WorldState } from "../../sim/src/index.ts";
 import validator from "../../../apps/validator/src/index.ts";
-import { activatePlan, assemblePlan, authorizeStep, availableSteps, builtInDraft, hashCanonical, issueApproval, testPlan, validatePlan } from "./index.ts";
+import { activatePlan, assemblePlan, authorizeStep, availableSteps, builtInDraft, hashCanonical, issueApproval, operationScopes, testPlan, validatePlan } from "./index.ts";
 
 let world: WorldState;
 let plan: RecoveryPlan;
@@ -52,6 +52,13 @@ beforeAll(async () => {
 }, 15_000);
 
 describe("runbook compilation", () => {
+  it("publishes the exact allowed facility and dependencies for service restart", () => {
+    const current = snapshot(world);
+    expect(operationScopes(current).find(({ op }) => op === "resume_service")).toEqual({
+      op: "resume_service", role: "GRID", targetIds: [current.incident?.targetId], requires: ["inspect"],
+    });
+  });
+
   it("produces canonical hashes without changing array order", async () => {
     const first = await hashCanonical({ z: [1, 2], a: { x: true, y: "moon" } });
     const reordered = await hashCanonical({ a: { y: "moon", x: true }, z: [1, 2] });

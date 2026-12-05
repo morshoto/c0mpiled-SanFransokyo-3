@@ -21,12 +21,18 @@ const empty = z.strictObject({});
 const reason = z.string().trim().min(3).max(240);
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
 const step = z.strictObject({ stepId: z.string().min(1).max(96) });
+const reviewChoice = {
+  reviewVersion: z.number().int().positive().optional(),
+  planHash: hash.optional(),
+  reportHash: hash.optional(),
+  reason: z.string().trim().min(3).max(2000),
+};
 export const toolSchemas = {
   read_context: empty,
   submit_draft: draftSchema,
   submit_for_review: z.strictObject({ planHash: hash }),
-  approve_plan: z.strictObject({ planHash: hash, reportHash: hash, reason }),
-  request_changes: z.strictObject({ planHash: hash, reason }),
+  approve_plan: z.strictObject(reviewChoice),
+  request_changes: z.strictObject(reviewChoice),
   diagnose: empty,
   claim_task: step,
   execute_step: step,
@@ -63,8 +69,8 @@ const definitions: Record<ToolName, string> = {
   read_context: "Read current allowed observations, role work, plan, and applicable evidence.",
   submit_draft: "Submit a new runbook as ordered typed steps. The command engine runs isolated tests and returns the actual evidence.",
   submit_for_review: "Submit an independently tested plan hash for review.",
-  approve_plan: "Approve a tested plan by plan and report hashes. Include the operational evidence for approval.",
-  request_changes: "Return a tested plan for changes with a concrete failure or missing evidence.",
+  approve_plan: "Approve the tested artifact using reviewVersion from read_context and a reason. Pass reviewVersion and reason only; the server binds the exact plan and test report hashes.",
+  request_changes: "Return the artifact selected by reviewVersion from read_context for a concrete defect or missing operational evidence.",
   diagnose: "Accept the assigned safety-only field diagnostic. Sensor evidence arrives after travel and inspection.",
   claim_task: "Acquire a bounded lease for one ready task assigned to your role.",
   execute_step: "Accept a claimed, approved step for physical execution. An accepted receipt is not completion.",
@@ -79,8 +85,8 @@ export function toolsFor(role: Role): ToolName[] {
 }
 
 const instructions: Record<Role, string> = {
-  PLANNER: "Design a safe, executable recovery program from the provided evidence. Only submit permitted operations, roles, dependencies and facility IDs. Submit a draft, use the returned test evidence to repair any concrete defects, and submit only a passing hash for independent review.",
-  REVIEWER: "Independently review the exact plan and actual test report. Verify isolation, part flow, safe restart, important-load supply, and stable service. Use approve_plan with both hashes only if the evidence supports execution. Otherwise request_changes with an actionable reason.",
+  PLANNER: "Read context before drafting. Use the listed role, targetIds and operation prerequisites for every step. Add the declared resumePrecondition to resume_service. Design and submit a typed program, repair any concrete defects using the returned tests, and submit only a passing hash for independent review.",
+  REVIEWER: "Independently review the exact plan and actual test report. Verify isolation, part flow, safe restart, important-load supply, and stable service. Use approve_plan with reviewVersion and a concise reason only if the evidence supports execution. Use request_changes for defects in the plan or its tests. If a tool rejects the selector or arguments, reread context and correct the call.",
   GRID: "Operate routing, isolation, test power and service restart within the approved runbook.",
   THERMAL: "Diagnose pump condition if assigned. Replace the pump within the approved runbook when isolated and supplied with a spare.",
   CARGO: "Collect and deliver the replacement part within the approved runbook. Use explicit task receipts.",
@@ -128,18 +134,26 @@ function agentSpend(model: string, usage: TokenUsage | null): Usage | null {
   };
 }
 
+type ToolReceipt = import("openai/resources/beta/agents/agents").AgentSessionInputParam.SessionInputParamAgentSessionInputToolResult;
+const disconnectedStream = "Provider stream disconnected before terminal turn evidence.";
+
 export async function runProviderTurn(env: AiEnvironment, job: ProviderJob, hooks: TurnHooks): Promise<Usage | null> {
   const client = clientFor(env);
   const sessions = client.beta.agents.sessions;
-  const configured = Number(env.AI_TURN_TIMEOUT_MS ?? 20_000);
-  const abort = AbortSignal.timeout(Number.isFinite(configured) ? Math.max(1_000, Math.min(configured, 90_000)) : 20_000);
+  const defaultTimeout = job.role === "PLANNER" || job.role === "REVIEWER" ? 45_000 : 20_000;
+  const configured = Number(env.AI_TURN_TIMEOUT_MS ?? defaultTimeout);
+  const timeout = Number.isFinite(configured) ? Math.max(1_000, Math.min(Math.trunc(configured), 90_000)) : defaultTimeout;
+  const abort = AbortSignal.timeout(timeout);
+  const recoveryWindow = Math.min(1_500, Math.floor(timeout / 4));
+  const streamOptions = { signal: AbortSignal.timeout(timeout - recoveryWindow) };
   const model = getModel(env, job.role);
   const kind = job.kind ?? (job.sessionId ? "input" : "create");
   let sessionId = job.sessionId;
   let rootTurnId: string | null = null;
   let previousTurnId = job.previousTurnId;
   let ownsActiveTurn = false;
-  let toolCount = 0;
+  let inputAccepted = false;
+  const receipts = new Map<string, ToolReceipt>();
   const handled = new Set<string>();
   const requestOptions = { signal: abort };
 
@@ -149,31 +163,57 @@ export async function runProviderTurn(env: AiEnvironment, job: ProviderJob, hook
     hooks.saveSession(id);
   }
 
+  function matchesTurn(id: string) {
+    return id !== previousTurnId && (rootTurnId === null || rootTurnId === id);
+  }
+
+  function finishTurn(status: "completed" | "failed" | "cancelled", usage: TokenUsage | null) {
+    ownsActiveTurn = false;
+    if (status !== "completed") throw new Error(`agent.session.turn.${status}`);
+    return agentSpend(model, usage);
+  }
+
   async function satisfyRequiredActions(session: AgentSession) {
     if (!sessionId || session.id !== sessionId) return;
     for (const call of session.required_actions) {
       if (call.type !== "function_call") throw new Error("An unsupported action was requested.");
-      if (rootTurnId !== null && call.turn_id !== rootTurnId) continue;
+      if (!matchesTurn(call.turn_id)) continue;
       rootTurnId = call.turn_id;
+      ownsActiveTurn = true;
       const receiptKey = `${call.turn_id}:${call.call_id}`;
       if (handled.has(receiptKey)) continue;
-      if (!hooks.isCurrent() || abort.aborted || ++toolCount > 8) throw new Error("Action window expired or tool limit reached.");
-      const result = await hooks.dispatch({
-        sessionId: session.id, turnId: call.turn_id, callId: call.call_id, name: call.name, arguments: call.arguments,
-      }, abort);
-      if (!hooks.isCurrent() || abort.aborted) throw new Error("Action window expired.");
-      const common = { type: "agent.session.input.tool_result", turn_id: call.turn_id, call_id: call.call_id } as const;
-      await sessions.events.create(session.id, {
-        events: [result.ok
+      let receipt = receipts.get(receiptKey);
+      if (!receipt) {
+        if (!hooks.isCurrent() || abort.aborted || receipts.size >= 8) throw new Error("Action window expired or tool limit reached.");
+        const result = await hooks.dispatch({
+          sessionId: session.id, turnId: call.turn_id, callId: call.call_id, name: call.name, arguments: call.arguments,
+        }, abort);
+        const common = { type: "agent.session.input.tool_result", turn_id: call.turn_id, call_id: call.call_id } as const;
+        receipt = result.ok
           ? { ...common, success: true, output: JSON.stringify(result.value ?? {}) }
-          : { ...common, success: false, error: result.error ?? "Action rejected." }],
+          : { ...common, success: false, error: result.error ?? "Action rejected." };
+        receipts.set(receiptKey, receipt);
+      }
+      if (!hooks.isCurrent() || abort.aborted) throw new Error("Action window expired.");
+      await sessions.events.create(session.id, {
+        events: [receipt],
       }, { ...requestOptions, headers: { "Idempotency-Key": receiptKey } });
       handled.add(receiptKey);
     }
   }
 
+  async function* readEvents(stream: AsyncIterable<AgentSessionEvent>) {
+    try {
+      yield* stream;
+    } catch (error) {
+      if (abort.aborted) throw new OpenAI.APIUserAbortError();
+      // The SDK may propagate response-body errors without wrapping them as APIConnectionError.
+      throw new Error(disconnectedStream, { cause: error });
+    }
+  }
+
   async function drain(stream: AsyncIterable<AgentSessionEvent>): Promise<Usage | null> {
-    for await (const event of stream) {
+    for await (const event of readEvents(stream)) {
       if (!hooks.isCurrent()) throw new Error("Simulation changed.");
       if ("session_id" in event && event.session_id && sessionId && event.session_id !== sessionId) continue;
       switch (event.type) {
@@ -182,29 +222,30 @@ export async function runProviderTurn(env: AiEnvironment, job: ProviderJob, hook
           break;
         case "agent.session.turn.created":
         case "agent.session.turn.in_progress":
-          if (event.turn.subagent_id === null && event.turn.session_id === sessionId) rootTurnId ??= event.turn_id;
+          if (event.turn.subagent_id === null && event.turn.session_id === sessionId && matchesTurn(event.turn_id)) rootTurnId = event.turn_id;
           break;
         case "agent.session.requires_action":
           await satisfyRequiredActions(event.session);
           break;
         case "agent.session.turn.completed":
-          if (event.turn.subagent_id === null && event.turn.session_id === sessionId && (rootTurnId === null || rootTurnId === event.turn_id)) {
-            return agentSpend(model, event.usage);
-          }
+          if (event.turn.subagent_id === null && event.turn.session_id === sessionId && matchesTurn(event.turn_id)) return finishTurn("completed", event.usage);
           break;
         case "agent.session.turn.failed":
         case "agent.session.turn.cancelled":
-          if (event.turn.subagent_id === null && event.turn.session_id === sessionId && (rootTurnId === null || rootTurnId === event.turn_id)) {
-            throw new Error(event.type);
+          if (event.turn.subagent_id === null && event.turn.session_id === sessionId && matchesTurn(event.turn_id)) {
+            return finishTurn(event.type === "agent.session.turn.failed" ? "failed" : "cancelled", null);
           }
           break;
         case "agent.session.failed":
         case "agent.session.budget_reached":
+          ownsActiveTurn = false;
+          throw new Error(event.type);
         case "error":
           throw new Error(event.type);
       }
     }
-    throw new Error("Provider stream disconnected before terminal turn evidence.");
+    if (abort.aborted) throw new OpenAI.APIUserAbortError();
+    throw new Error(disconnectedStream);
   }
 
   async function latestRoot(id: string) {
@@ -220,33 +261,58 @@ export async function runProviderTurn(env: AiEnvironment, job: ProviderJob, hook
     await sessions.events.create(id, { events: [{ type: "agent.session.input.message", input: [input] }] }, {
       ...requestOptions, headers: { "Idempotency-Key": job.id },
     });
+    inputAccepted = true;
+  }
+
+  function waitFor(delay: number) {
+    if (abort.aborted) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(resume, delay);
+      abort.addEventListener("abort", resume, { once: true });
+      function resume() {
+        clearTimeout(timer);
+        abort.removeEventListener("abort", resume);
+        resolve();
+      }
+    });
   }
 
   async function reconcile(id: string): Promise<Usage | null> {
-    const stream = await sessions.events.stream(id, requestOptions);
-    try {
-      const session = await sessions.retrieve(id, requestOptions);
-      if (session.status === "failed" || session.status === "budget_reached") throw new Error(`Session is ${session.status}.`);
-      if (session.status === "idle") {
-        const latest = await latestRoot(id);
-        if (kind === "create" || (latest && latest.id !== previousTurnId)) {
-          ownsActiveTurn = false;
-          if (latest && latest.status !== "completed") throw new Error(`The reconciled turn is ${latest.status}.`);
-          return agentSpend(model, latest?.usage ?? null);
+    // A new stream would carry live events only. Use durable status and pending actions
+    // to follow the same turn, even when it finishes between requests.
+    let delay = 100;
+    while (!abort.aborted && hooks.isCurrent()) {
+      try {
+        const turn = rootTurnId
+          ? await sessions.turns.retrieve(rootTurnId, { session_id: id }, requestOptions)
+          : await latestRoot(id);
+        if (turn && matchesTurn(turn.id)) {
+          rootTurnId = turn.id;
+          if (turn.status === "completed" || turn.status === "failed" || turn.status === "cancelled") {
+            return finishTurn(turn.status, turn.usage);
+          }
+          ownsActiveTurn = true;
         }
-        if (previousTurnId === undefined) throw new Error("The interrupted submission has no persisted turn baseline.");
-        await submitInput(id);
-      } else {
-        ownsActiveTurn = true;
-        // The provider can still list an action whose receipt was accepted before disconnect.
-        // Dispatch reuses the persisted receipt, and the provider submission reuses its key.
-        handled.clear();
-        await satisfyRequiredActions(session);
+        if (turn?.status === "waiting" || rootTurnId === null) {
+          const session = await sessions.retrieve(id, requestOptions);
+          if (session.status === "failed" || session.status === "budget_reached") {
+            ownsActiveTurn = false;
+            throw new Error(`Session is ${session.status}.`);
+          }
+          if (session.status === "requires_action") await satisfyRequiredActions(session);
+          if (session.status === "idle" && kind === "input" && rootTurnId === null && !inputAccepted) {
+            if (previousTurnId === undefined) throw new Error("The interrupted submission has no persisted turn baseline.");
+            await submitInput(id);
+          }
+        }
+      } catch (error) {
+        if (!isProviderTransportError(error)) throw error;
       }
-      return await drain(stream);
-    } finally {
-      stream.controller.abort();
+      await waitFor(delay);
+      delay = Math.min(delay * 2, 800);
     }
+    if (abort.aborted) throw new OpenAI.APIUserAbortError();
+    throw new Error("Simulation changed.");
   }
 
   try {
@@ -273,7 +339,7 @@ export async function runProviderTurn(env: AiEnvironment, job: ProviderJob, hook
         spend_control: { limit: Math.max(1, Math.floor(aiBudget(env) * 80 / 6)) },
         stream: true,
         stream_options: { include_obfuscation: false },
-      }, requestOptions);
+      }, streamOptions);
       try {
         return await drain(stream);
       } finally {
@@ -284,25 +350,26 @@ export async function runProviderTurn(env: AiEnvironment, job: ProviderJob, hook
     let state = await sessions.retrieve(sessionId, requestOptions);
     for (const delay of [200, 400, 800]) {
       if (state.status !== "in_progress") break;
-      await new Promise<void>((resolve) => setTimeout(resolve, delay));
+      await waitFor(delay);
       state = await sessions.retrieve(sessionId, requestOptions);
     }
     if (state.status !== "idle") throw new Error(`Session is ${state.status}. Awaiting reconciliation.`);
     previousTurnId = (await latestRoot(sessionId))?.id ?? null;
     hooks.saveSubmission?.(previousTurnId);
-    const stream = await sessions.events.stream(sessionId, requestOptions);
+    const stream = await sessions.events.stream(sessionId, streamOptions);
     try {
       await submitInput(sessionId);
       return await drain(stream);
     } finally {
       stream.controller.abort();
     }
-  } catch (error) {
+  } catch (failure) {
+    let error = failure;
     if (!abort.aborted && sessionId && ownsActiveTurn && hooks.isCurrent() && isProviderTransportError(error)) {
       try {
         return await reconcile(sessionId);
-      } catch {
-        // Close the turn below. Session and applied actions remain in the ledger.
+      } catch (recoveryError) {
+        error = recoveryError;
       }
     }
     if (sessionId && ownsActiveTurn) {
@@ -355,7 +422,8 @@ export async function runDecision(env: AiEnvironment, world: WorldSnapshot): Pro
 
 export function isProviderTransportError(error: unknown): boolean {
   return error instanceof OpenAI.APIConnectionError || error instanceof OpenAI.APIUserAbortError
-    || (error instanceof Error && error.message.startsWith("Provider stream disconnected"));
+    || (error instanceof OpenAI.APIError && error.status !== undefined && (error.status === 408 || error.status >= 500))
+    || (error instanceof Error && error.message === disconnectedStream);
 }
 
 export function providerError(error: unknown): string {

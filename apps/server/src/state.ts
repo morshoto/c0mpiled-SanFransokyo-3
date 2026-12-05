@@ -60,6 +60,25 @@ export interface RoomState {
   toolRevision: number;
 }
 
+export function reviewInputKey(artifact: PlanArtifact): string {
+  return `${artifact.hash}:${artifact.reportHash}:review`;
+}
+
+export function matchesReviewSelection(artifact: PlanArtifact | null, key: string | null, selection: {
+  reviewVersion?: number;
+  planHash?: string;
+  reportHash?: string;
+}, requireReportHash: boolean): boolean {
+  if (!artifact?.reportHash || artifact.phase !== "IN_REVIEW") return false;
+  if (selection.planHash !== undefined && selection.planHash !== artifact.hash) return false;
+  if (selection.reportHash !== undefined && selection.reportHash !== artifact.reportHash) return false;
+  if (selection.reviewVersion !== undefined) {
+    return selection.reviewVersion === artifact.plan.version && key === reviewInputKey(artifact);
+  }
+  const reviewing = key === reviewInputKey(artifact) || key === `${artifact.hash}:review`;
+  return reviewing && selection.planHash === artifact.hash && (!requireReportHash || selection.reportHash === artifact.reportHash);
+}
+
 export function createState(mode: Mode, seed = DEFAULT_SEED, seq = 0): RoomState {
   const id = crypto.randomUUID();
   return {
