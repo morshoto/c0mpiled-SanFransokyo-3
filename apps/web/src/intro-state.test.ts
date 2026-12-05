@@ -13,7 +13,7 @@ describe("mission briefing intro state", () => {
   it("types lines sequentially with pauses and marks completion accurately", () => {
     const start = computeTypedLines(0);
     expect(start.done).toBe(false);
-    expect(start.lines[0]).toMatchObject({ id: "era", visibleText: "", active: true, complete: false });
+    expect(start.lines[0]).toMatchObject({ id: INTRO_LINES[0].id, visibleText: "", active: true, complete: false });
     expect(start.lines.slice(1).every((line) => line.visibleText === "" && !line.active)).toBe(true);
 
     const first = INTRO_LINES[0];
