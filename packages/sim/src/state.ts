@@ -4,7 +4,7 @@ import type {
 } from "../../contracts/src/index";
 import {
   BATTERIES, CAPACITY_UNITS, FACILITIES, HOURLY_PRICE_USD, LOOPS, NETWORK, PUMP_ID,
-  ROVER_BATTERY_JOULES, ROVER_START, SWITCHBOARD_ID, WAREHOUSE_ID, makeCustomers, makeHazards, makeRoads,
+  ROVER_BATTERY_JOULES, ROVER_START, ROVER_STATIONS, SWITCHBOARD_ID, WAREHOUSE_ID, makeCustomers, makeHazards, makeRoads,
 } from "./scenario";
 import type { CustomerContract } from "./scenario";
 
@@ -71,6 +71,7 @@ export interface ElectricalDispatch {
 export interface WorldState {
   simulationId: string;
   seed: number;
+  roleStations?: true;
   tick: number;
   facilities: Facility[];
   roads: Cell[];
@@ -103,15 +104,15 @@ export interface WorldState {
   locks: Record<string, string>;
 }
 
-export function initialState(seed: number, simulationId: string): WorldState {
+export function initialState(seed: number, simulationId: string, roleStations?: true): WorldState {
   const rovers = Object.fromEntries(ROBOTS.map((role) => [role, {
     role,
-    cell: { ...ROVER_START[role] },
+    cell: { ...(roleStations ? ROVER_STATIONS : ROVER_START)[role] },
     nextCell: null,
     distanceOnEdgeMeters: 0,
     batteryJoules: ROVER_BATTERY_JOULES,
     task: null,
-    state: "standby",
+    state: roleStations ? "at station" : "standby",
   }])) as WorldState["rovers"];
   const batteries = {
     main: 0.72 * BATTERIES.main.capacityJoules,
@@ -127,9 +128,10 @@ export function initialState(seed: number, simulationId: string): WorldState {
   return {
     seed,
     simulationId,
+    ...(roleStations ? { roleStations } : {}),
     tick: 0,
     facilities: FACILITIES.map((definition) => ({ ...definition, health: 1, kelvin: null, watts: 0, status: "online" })),
-    roads: makeRoads(),
+    roads: makeRoads(roleStations),
     closedRoads: [],
     network: NETWORK.map((edge) => ({ ...edge, active: false })),
     disconnectedLinks: [],

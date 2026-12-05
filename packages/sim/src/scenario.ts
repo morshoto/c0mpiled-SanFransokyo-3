@@ -105,19 +105,27 @@ export const ROVER_START: Record<RobotRole, Cell> = {
   INSPECTOR: { x: 15, z: 11 },
 };
 
+// Single-entry bays beside the service roads keep parked rovers out of traffic.
+export const ROVER_STATIONS: Record<RobotRole, Cell> = {
+  GRID: { x: 10, z: 16 },
+  THERMAL: { x: 19, z: 10 },
+  CARGO: { x: 23, z: 22 },
+  INSPECTOR: { x: 13, z: 10 },
+};
+
 const avenues = [3, 9, 15, 21, 27];
 const primaryServiceRoad = [
   { x: 16, z: 12 }, { x: 16, z: 13 }, { x: 17, z: 12 }, { x: 17, z: 13 }, { x: 17, z: 14 },
 ];
 
-export function makeRoads(): Cell[] {
+export function makeRoads(roleStations = false): Cell[] {
   const roads: Cell[] = [];
   for (let x = 3; x <= 27; x++) {
     for (let z = 3; z <= 27; z++) {
       if (avenues.includes(x) || avenues.includes(z)) roads.push({ x, z });
     }
   }
-  return roads.concat(primaryServiceRoad);
+  return roads.concat(primaryServiceRoad, roleStations ? Object.values(ROVER_STATIONS) : []);
 }
 
 export interface CustomerContract {

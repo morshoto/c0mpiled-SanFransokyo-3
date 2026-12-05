@@ -21,6 +21,7 @@ export interface Facility extends Cell {
 }
 export interface Rover extends Cell {
   role: RobotRole;
+  station?: Cell;
   battery: number;
   cargo: number;
   state: string;

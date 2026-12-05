@@ -12,6 +12,7 @@ export type ReplayAction =
 export interface Recording {
   simulationId: string;
   seed: number;
+  roleStations?: true;
   ticks: number;
   actions: ReplayAction[];
   plan: PlanArtifact | null;
@@ -82,7 +83,7 @@ export function matchesReviewSelection(artifact: PlanArtifact | null, key: strin
 export function createState(mode: Mode, seed = DEFAULT_SEED, seq = 0): RoomState {
   const id = crypto.randomUUID();
   return {
-    id, mode, speed: 0, startedAt: null, seq, world: createWorld(seed, id),
+    id, mode, speed: 0, startedAt: null, seq, world: createWorld(seed, id, true),
     roles: ROLES.map((role) => ({
       role, session: null, status: "idle", detail: "Awaiting an operational event.",
       providerId: null, job: null, lastInputKey: null, attempts: 0, failures: 0,

@@ -40,6 +40,12 @@ test("two viewers share a city, deterministic recovery and verified replay", asy
   expect(current.world.metrics.partsCost).toBe(32);
   expect(current.comparison.revenueDeltaUsd).toBeGreaterThan(0);
   expect(recording.actions.length).toBeGreaterThan(6);
+  expect(recording.roleStations).toBe(true);
+  const rovers: Bootstrap["frame"]["world"]["rovers"] = current.world.rovers;
+  for (const { x, z, station, state } of rovers) {
+    expect(station).toEqual({ x, z });
+    expect(state).toBe("at station");
+  }
   await expect(first.getByRole("button", { name: "Open Factory" })).toBeVisible();
   await first.getByRole("button", { name: "Open Factory" }).click();
   await expect(first.getByRole("dialog", { name: "Software Factory" })).toBeVisible();

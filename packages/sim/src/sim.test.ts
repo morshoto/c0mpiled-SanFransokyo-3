@@ -17,12 +17,12 @@ function diagnostic(world: WorldState, role: RobotRole = "INSPECTOR"): EngineCom
   return { commandId: "diagnose", simulationId: world.simulationId, role, op: "inspect", targetId: PUMP_ID, authorization: { kind: "diagnostic" } };
 }
 
-function diagnosedWorld(): WorldState {
-  const world = createWorld(DEFAULT_SEED, "simulation-tests");
+function diagnosedWorld(roleStations?: true): WorldState {
+  const world = createWorld(DEFAULT_SEED, "simulation-tests", roleStations);
   advanceWorld(world, world.hazards.ticks[0]);
   expect(world.incident?.status).toBe("detected");
   expect(acceptCommand(world, diagnostic(world)).accepted).toBe(true);
-  for (let attempt = 0; attempt < 100 && world.incident?.status !== "diagnosed"; attempt++) advanceWorld(world);
+  for (let attempt = 0; attempt < 200 && world.incident?.status !== "diagnosed"; attempt++) advanceWorld(world);
   expect(world.incident?.status).toBe("diagnosed");
   return world;
 }
@@ -241,6 +241,23 @@ describe("local command execution", () => {
     replayEvents.push(...advanceWorld(checkpoint, world.tick - checkpoint.tick));
     expect(replayEvents).toEqual(result.events);
     expect(snapshot(checkpoint)).toEqual(snapshot(world));
+  });
+
+  it("runs the complete recovery from role stations and drives each rover back to its bay", () => {
+    const initial = snapshot(createWorld(DEFAULT_SEED, "station-layout", true));
+    expect(new Set(initial.rovers.map(({ x, z }) => cellKey({ x, z }))).size).toBe(4);
+    expect(initial.rovers.every(({ x, z, station }) => x === station?.x && z === station.z)).toBe(true);
+    expect(snapshot(createWorld(DEFAULT_SEED, "legacy-layout")).rovers.every(({ station }) => !station)).toBe(true);
+
+    const world = diagnosedWorld(true);
+    const plan = program(world);
+    expect(registerPlan(world, approvedHash, plan).accepted).toBe(true);
+    const run = execute(world, plan);
+    expect(world.incident?.status).toBe("recovered");
+    expect(new Set(run.events.filter(({ type }) => type === "command.completed").map(({ role }) => role)).size).toBe(4);
+    advanceWorld(world, 200);
+    const parked = snapshot(world).rovers;
+    expect(parked.every(({ x, z, state, station }) => state === "at station" && x === station?.x && z === station.z)).toBe(true);
   });
 
   it("does not apply a remote assignment or commit a repair revoked while the rover works locally", () => {

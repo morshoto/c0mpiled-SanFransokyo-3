@@ -29,6 +29,7 @@ const errorResponse = (error: string, status: number) => Response.json({ error }
 const good = (value: unknown): ToolResult => ({ ok: true, value });
 const deny = (error: string): ToolResult => ({ ok: false, error });
 const MAX_SIM_TICKS = 9_000;
+const STATION_GRACE_TICKS = 150;
 
 function isRobot(role: Role): role is RobotRole {
   return (ROBOTS as readonly Role[]).includes(role);
@@ -225,7 +226,7 @@ export class OrbitRoom extends DurableObject<Env> {
       next.ai.ready = mode === "LIVE AI";
       next.ai.detail = mode === "LIVE AI" ? "Initializing six Managed Agents sessions." : "No provider calls in this mode.";
       if (mode === "REPLAY" && this.recording) {
-        next.world = createWorld(this.recording.seed, this.recording.simulationId);
+        next.world = createWorld(this.recording.seed, this.recording.simulationId, this.recording.roleStations);
         next.evidence = this.recording.evidence;
       }
     }
@@ -445,7 +446,10 @@ export class OrbitRoom extends DurableObject<Env> {
         this.room.message = "Service recovered. Observing the restored supply.";
         this.log("factory", "Recovered", "The engine confirmed safe, stable service for the incident cohort.");
       }
-      if (this.room.settledTick !== null && current.tick >= this.room.settledTick) this.archiveRun();
+      if (this.room.settledTick !== null && current.tick >= this.room.settledTick) {
+        const parked = !this.room.world.roleStations || current.rovers.every((rover) => rover.state === "at station");
+        if (parked || current.tick >= this.room.settledTick + STATION_GRACE_TICKS) this.archiveRun();
+      }
       return;
     }
     if (incident.status !== "diagnosed") return;
@@ -841,7 +845,7 @@ export class OrbitRoom extends DurableObject<Env> {
 
   private archiveRun() {
     const current = snapshot(this.room.world);
-    const baseline = createWorld(current.seed, this.room.id);
+    const baseline = createWorld(current.seed, this.room.id, this.room.world.roleStations);
     advanceWorld(baseline, current.tick);
     const metrics = snapshot(baseline).metrics;
     this.room.comparison = {
@@ -853,7 +857,7 @@ export class OrbitRoom extends DurableObject<Env> {
     this.room.speed = 0;
     this.room.message = "Recovery evidence saved. Replay is available.";
     this.recording = {
-      simulationId: this.room.id, seed: current.seed, ticks: current.tick, actions: this.room.actions,
+      simulationId: this.room.id, seed: current.seed, roleStations: this.room.world.roleStations, ticks: current.tick, actions: this.room.actions,
       plan: this.room.plan, previousPlans: this.room.previousPlans, evidence: this.room.evidence,
       trace: this.room.trace, comparison: this.room.comparison, finalWorld: current,
     };

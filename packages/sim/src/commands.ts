@@ -4,16 +4,17 @@ import type {
 } from "../../contracts/src/index";
 import {
   CELL_METERS, PART_PRICE_USD, PUMP_ID, ROVER_DRIVE_WATTS, ROVER_IDLE_WATTS, ROVER_SPEED_METERS_PER_SECOND,
-  ROVER_TOOL_WATTS, SWITCHBOARD_ID, THERMAL_RESUME_K, WAREHOUSE_ID,
+  ROVER_STATIONS, ROVER_TOOL_WATTS, SWITCHBOARD_ID, THERMAL_RESUME_K, WAREHOUSE_ID,
 } from "./scenario";
 import { canTransferHabitatLoad, primaryCoolingFlow } from "./physics";
-import { cellKey, distance, findPath, reservedRoadCells, roadIsClosed } from "./roads";
+import { cellKey, distance, findPath, reservedRoadCells, roadIsClosed, sameCell } from "./roads";
 import { changeResource, facility, inventory, nowSeconds, updateCash } from "./state";
 import type { RegisteredPlan, RoverRuntime, RoverTask, WorldState } from "./state";
 
 const VALID_ID = /^[\w.-]{1,96}$/;
 const PLAN_HASH = /^[a-f\d]{64}$/;
 const LEASE_SECONDS = 65;
+const DRIVE_EDGE_JOULES = ROVER_DRIVE_WATTS * CELL_METERS / ROVER_SPEED_METERS_PER_SECOND;
 const WORK_SECONDS: Record<EngineOperation, number> = {
   move: 0, isolate: 1.4, reroute: 1.8, pickup: 1.2, deliver: 1.2, repair: 4, test_power: 6,
   inspect: 1.8, resume_service: 1.4,
@@ -184,11 +185,11 @@ export function acceptCommand(world: WorldState, command: EngineCommand): Comman
   if (issue) return record(rejected(issue));
 
   const rover = world.rovers[command.role];
-  if (rover.task || rover.nextCell) return record(rejected("Rover is already under assignment"));
-  const staticRoute = findPath(world, rover.cell, target, new Set());
+  if (rover.task || (rover.nextCell && !world.roleStations)) return record(rejected("Rover is already under assignment"));
+  const staticRoute = findPath(world, rover.nextCell ?? rover.cell, target, new Set());
   if (!staticRoute) return record(rejected("No passable road reaches the target"));
   const workTicks = Math.ceil(WORK_SECONDS[command.op] / TICK_SECONDS);
-  const minimumJoules = staticRoute.length * CELL_METERS / ROVER_SPEED_METERS_PER_SECOND * ROVER_DRIVE_WATTS
+  const minimumJoules = (staticRoute.length + (rover.nextCell ? 1 - rover.distanceOnEdgeMeters / CELL_METERS : 0)) * DRIVE_EDGE_JOULES
     + workTicks * TICK_SECONDS * ROVER_TOOL_WATTS;
   if (rover.batteryJoules < minimumJoules) return record(rejected("Rover battery cannot support the route and work"));
   const leaseUntilTick = world.tick + Math.ceil(LEASE_SECONDS / TICK_SECONDS);
@@ -292,14 +293,14 @@ function performOperation(world: WorldState, task: RoverTask, events: WorldEvent
   }
 }
 
-function advanceEdge(world: WorldState, rover: RoverRuntime, task: RoverTask): void {
+function advanceEdge(world: WorldState, rover: RoverRuntime, task?: RoverTask): void {
   rover.batteryJoules = Math.max(0, rover.batteryJoules - TICK_SECONDS * ROVER_DRIVE_WATTS);
   if (roadIsClosed(world, rover.nextCell!)) {
     rover.distanceOnEdgeMeters = Math.max(0, rover.distanceOnEdgeMeters - ROVER_SPEED_METERS_PER_SECOND * TICK_SECONDS);
     if (rover.distanceOnEdgeMeters <= 1e-8) {
       rover.distanceOnEdgeMeters = 0;
       rover.nextCell = null;
-      task.path = [];
+      if (task) task.path = [];
     }
     return;
   }
@@ -312,6 +313,29 @@ function advanceEdge(world: WorldState, rover: RoverRuntime, task: RoverTask): v
 
 function idleRover(rover: RoverRuntime): void {
   rover.batteryJoules = Math.max(0, rover.batteryJoules - TICK_SECONDS * ROVER_IDLE_WATTS);
+}
+
+function returnToStation(world: WorldState, rover: RoverRuntime): boolean {
+  if (!world.roleStations) return false;
+  const station = ROVER_STATIONS[rover.role];
+  if (rover.nextCell) {
+    advanceEdge(world, rover);
+    if (sameCell(rover.cell, station)) rover.state = "at station";
+    return true;
+  }
+  if (sameCell(rover.cell, station)) {
+    rover.state = "at station";
+    return false;
+  }
+  const plan = world.authority;
+  if (plan?.plan.steps.some((step) => step.role === rover.role && !plan.completed.includes(step.id))) return false;
+  if (rover.batteryJoules < DRIVE_EDGE_JOULES) return false;
+  const path = findPath(world, rover.cell, station, reservedRoadCells(world, rover.role), true);
+  if (!path?.length) return false;
+  rover.state = "returning to station";
+  rover.nextCell = path[0];
+  advanceEdge(world, rover);
+  return true;
 }
 
 function beginWork(world: WorldState, rover: RoverRuntime, task: RoverTask, events: WorldEvent[]): void {
@@ -352,7 +376,7 @@ function beginWork(world: WorldState, rover: RoverRuntime, task: RoverTask, even
 function advanceRover(world: WorldState, rover: RoverRuntime, events: WorldEvent[]): void {
   const task = rover.task;
   if (!task) {
-    idleRover(rover);
+    if (!returnToStation(world, rover)) idleRover(rover);
     return;
   }
   if (rover.nextCell) {
@@ -387,7 +411,7 @@ function advanceRover(world: WorldState, rover: RoverRuntime, events: WorldEvent
     }
     task.path = path;
   }
-  if (rover.batteryJoules < ROVER_DRIVE_WATTS * CELL_METERS / ROVER_SPEED_METERS_PER_SECOND) {
+  if (rover.batteryJoules < DRIVE_EDGE_JOULES) {
     return finish(world, rover, task, events, "Rover battery cannot reach the next road cell");
   }
   rover.state = "moving";

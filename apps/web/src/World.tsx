@@ -142,6 +142,7 @@ function Viewport({ active, frame, stream, graphics, setGraphics, attempt, retry
       <div className="map-footer">
         <div className="map-legend" aria-label="Map legend">
           <span><i className="legend-line road" />Road</span>
+          {snapshot?.rovers.some((rover) => rover.station) && <span><i className="legend-station" />Rover station</span>}
           {layer === "power" && <span><i className="legend-line power" />Power route</span>}
           {layer === "heat" && <span><i className="legend-line cooling" />Cooling loop</span>}
           {layer === "heat" && <span><i className="legend-line heat" />Thermal level</span>}
@@ -194,13 +195,17 @@ function RoverDetail({ rover, frame }: { rover: Rover; frame: Frame }) {
   });
   const waiting = step?.dependsOn.filter((id) => plan?.steps[id] !== "completed");
   const working = rover.state === "working";
-  const moving = rover.state === "moving";
+  const returning = rover.state === "returning to station";
+  const moving = rover.state === "moving" || returning;
+  const stationPosition = rover.station ? `${coordinate(rover.station.x)}, ${coordinate(rover.station.z)}` : null;
   return (
     <>
       <div className="inspector-title"><strong>{roleName[rover.role]}</strong><span className="technical">{roleDuty[rover.role]}</span></div>
       <Readouts rows={[
         ["Status", titleCase(rover.state)], ["Battery", pct(rover.battery)], ["Payload", `${integer(rover.cargo)} parts`],
-        ["Grid position", `${coordinate(rover.x)}, ${coordinate(rover.z)}`], ["Destination", target?.label ?? rover.targetId ?? "None"],
+        ["Grid position", `${coordinate(rover.x)}, ${coordinate(rover.z)}`],
+        ...(stationPosition ? [["Role station", stationPosition] satisfies [string, ReactNode]] : []),
+        ["Destination", returning && stationPosition ? "Role station" : target?.label ?? rover.targetId ?? "None"],
         [moving ? "Current cell transit" : "Work progress", working || moving ? pct(rover.progress) : "Idle"],
         ["Task", step ? `${step.id} · ${titleCase(step.op)}` : rover.taskId ?? "None"],
         ["Waiting on", waiting?.length ? waiting.join(", ") : "None"],

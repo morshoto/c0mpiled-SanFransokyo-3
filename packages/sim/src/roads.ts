@@ -49,13 +49,13 @@ function tracePath(node: SearchNode): Cell[] {
   return reverse.reverse();
 }
 
-export function findPath(world: WorldState, origin: Cell, target: Cell, reserved: ReadonlySet<number>): Cell[] | null {
+export function findPath(world: WorldState, origin: Cell, target: Cell, reserved: ReadonlySet<number>, exactTarget = false): Cell[] | null {
   const allowed = new Set(world.roads.map(cellKey));
   for (const closed of world.closedRoads) allowed.delete(cellKey(closed));
   for (const key of reserved) allowed.delete(key);
 
-  const ports = directions.map(({ x, z }) => ({ x: target.x + x, z: target.z + z }))
-    .filter((cell) => allowed.has(cellKey(cell)));
+  const destinations = exactTarget ? [target] : directions.map(({ x, z }) => ({ x: target.x + x, z: target.z + z }));
+  const ports = destinations.filter((cell) => allowed.has(cellKey(cell)));
   if (ports.length === 0) return null;
 
   const heuristic = (cell: Cell) => Math.min(...ports.map((port) => distance(cell, port)));

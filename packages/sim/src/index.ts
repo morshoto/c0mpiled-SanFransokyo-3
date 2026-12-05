@@ -3,7 +3,7 @@ import type { Incident, WorldEvent, WorldSnapshot } from "../../contracts/src/in
 import { advanceRovers } from "./commands";
 import { primaryCoolingFlow, stepPhysics } from "./physics";
 import { roadIsClosed } from "./roads";
-import { CELL_METERS, DEMO_HAZARD_MULTIPLIER, GRID_SIZE, PUMP_ID, ROVER_BATTERY_JOULES } from "./scenario";
+import { CELL_METERS, DEMO_HAZARD_MULTIPLIER, GRID_SIZE, PUMP_ID, ROVER_BATTERY_JOULES, ROVER_STATIONS } from "./scenario";
 import { changeResource, facility, initialState, inventory, nowSeconds } from "./state";
 import type { WorldState } from "./state";
 
@@ -14,9 +14,9 @@ export {
 } from "./scenario";
 export type { WorldState } from "./state";
 
-export function createWorld(seed: number, simulationId: string): WorldState {
+export function createWorld(seed: number, simulationId: string, roleStations?: true): WorldState {
   if (!Number.isSafeInteger(seed) || !/^[\w.-]{1,96}$/.test(simulationId)) throw new Error("Invalid simulation seed or ID");
-  const world = initialState(seed, simulationId);
+  const world = initialState(seed, simulationId, roleStations);
   stepPhysics(world, [], false);
   return world;
 }
@@ -39,6 +39,7 @@ export function snapshot(world: WorldState): WorldSnapshot {
       const progress = task?.phase === "work" ? Math.min(1, (world.tick - task.workStartedTick) / task.workTicks) : moved;
       return {
         role, state, progress, battery: batteryJoules / ROVER_BATTERY_JOULES,
+        ...(world.roleStations ? { station: { ...ROVER_STATIONS[role] } } : {}),
         x: cell.x + (nextCell ? (nextCell.x - cell.x) * moved : 0),
         z: cell.z + (nextCell ? (nextCell.z - cell.z) * moved : 0),
         cargo: role === "CARGO" ? world.parts.filter(({ location }) => location === "cargo").length : 0,

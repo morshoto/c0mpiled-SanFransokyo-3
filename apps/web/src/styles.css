@@ -173,6 +173,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .map-legend span { display: flex; align-items: center; gap: 5px; }
 .legend-line { width: 13px; height: 3px; display: inline-block; border-radius: 1px; }
 .legend-line.road { background: #8a8e8f; }
+.legend-station { width: 10px; height: 7px; border: 2px solid #b9c4bc; border-radius: 1px; }
 .legend-line.power { background: var(--accent); }
 .legend-line.cooling { background: #6fc9e7; }
 .legend-line.heat { background: linear-gradient(90deg, #5fc9e4, #ff8b74); }

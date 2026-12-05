@@ -31,6 +31,7 @@ type RoverVisual = {
   group: THREE.Group;
   payload: THREE.Mesh;
   workRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  station: THREE.Group;
   from: THREE.Vector3;
   to: THREE.Vector3;
   start: number;
@@ -224,6 +225,7 @@ export class WorldScene {
       this.facilities.set(facility.id, { group, beacon, heat, heatFill, heatOutline });
     }
 
+    const stationDeck = assets.basic("#323940");
     for (const rover of world.rovers) {
       const { group, payload } = assets.rover(rover.role);
       const progressShape = assets.rememberGeometry(new THREE.RingGeometry(0.54, 0.62, WORK_RING_SEGMENTS));
@@ -234,9 +236,20 @@ export class WorldScene {
       group.add(workRing);
       group.position.set(rover.x, 0, rover.z);
       group.userData.selection = { kind: "rover", id: rover.role } satisfies Selection;
-      this.worldGroup.add(group);
+
+      const station = new THREE.Group();
+      const base = assets.point(workRing.material, 1);
+      base.scale.set(0.98, 0.04, 0.98);
+      base.position.y = 0.054;
+      const deck = assets.point(stationDeck, 1);
+      deck.scale.set(0.48, 0.016, 0.48);
+      deck.position.y = 0.075;
+      station.add(base, deck);
+      station.visible = false;
+
+      this.worldGroup.add(group, station);
       this.pickable.push(group);
-      this.rovers.set(rover.role, { group, payload, workRing, from: group.position.clone(), to: group.position.clone(), start: time, duration: 1 });
+      this.rovers.set(rover.role, { group, payload, workRing, station, from: group.position.clone(), to: group.position.clone(), start: time, duration: 1 });
     }
 
     const network = new THREE.Group();
@@ -303,6 +316,8 @@ export class WorldScene {
   private updateRover(rover: Rover, time: number, duration: number) {
     const visual = this.rovers.get(rover.role);
     if (!visual) return;
+    visual.station.visible = Boolean(rover.station);
+    if (rover.station) visual.station.position.set(rover.station.x, 0, rover.station.z);
     visual.payload.visible = rover.cargo > 0;
     visual.workRing.visible = rover.state === "working";
     if (visual.workRing.visible) {
