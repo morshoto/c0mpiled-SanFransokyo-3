@@ -1,6 +1,7 @@
 import * as THREE from "three/webgpu";
-import type { Facility, Frame, NetworkEdge, RobotRole, Rover, WorldSnapshot } from "../../../packages/contracts/src/index.ts";
+import type { Cell, Facility, Frame, NetworkEdge, RobotRole, Rover, WorldSnapshot } from "../../../packages/contracts/src/index.ts";
 import { HOPPERS, ROBOTS } from "../../../packages/contracts/src/index.ts";
+import { extraFacilitySites } from "./expansion.ts";
 import { type FleetLoop, hopLoops, roadLoops, sample } from "./fleet.ts";
 import { LunarModels, networkColor, roverColor } from "./world-models.ts";
 
@@ -66,6 +67,8 @@ type RouteVisual = {
 const SELECT_COLOR = "#f4cb8b";
 const ALERT_COLOR = "#ff8b74";
 const WORK_RING_SEGMENTS = 24;
+/** Seed for the decorative facilities that double the live campus build-out. */
+const EXPANSION_SEED = 2026;
 const HOP_HEIGHT = 0.42;
 /** The rover that releases small service bots around the facility it repairs. */
 const SWARM_ROLE: RobotRole = "THERMAL";
@@ -256,7 +259,15 @@ export class WorldScene {
     this.dropWorld();
     const assets = new LunarModels();
     this.assets = assets;
-    assets.ground(this.worldGroup, world.gridSize, world.roads, world.facilities);
+    const stations = world.rovers.flatMap((rover) => (rover.station ? [rover.station] : []));
+    const extras = world.simulationId.includes("-base-") ? [] : extraFacilitySites(world.gridSize, world.roads, world.facilities, stations, EXPANSION_SEED);
+    assets.ground(this.worldGroup, world.gridSize, world.roads, [...world.facilities, ...extras]);
+    for (const site of extras) {
+      const group = assets.facility(site.kind);
+      group.position.set(site.x, 0, site.z);
+      group.traverse((object) => { object.raycast = () => {}; });
+      this.worldGroup.add(group);
+    }
     const heatDisk = assets.rememberGeometry(new THREE.CircleGeometry(1, 24));
     const heatRing = assets.rememberGeometry(new THREE.RingGeometry(0.94, 1, 25));
     const beaconGeometry = assets.rememberGeometry(new THREE.OctahedronGeometry(0.18));
@@ -324,7 +335,7 @@ export class WorldScene {
       return bot;
     });
     this.swarm = { bots, site: null, lastSite: new THREE.Vector3(), blend: 0, lastAt: 0 };
-    if (!world.simulationId.includes("-base-")) this.addFleet(world, assets);
+    if (!world.simulationId.includes("-base-")) this.addFleet(world, assets, extras);
 
     const network = new THREE.Group();
     this.worldGroup.add(network);
@@ -644,8 +655,8 @@ export class WorldScene {
   }
 
   /** Decorative support units: client-only, not selectable, never part of the simulation. */
-  private addFleet(world: WorldSnapshot, assets: LunarModels) {
-    const blocked = [...world.facilities, ...world.rovers.flatMap((rover) => (rover.station ? [rover.station] : []))];
+  private addFleet(world: WorldSnapshot, assets: LunarModels, extras: readonly Cell[]) {
+    const blocked = [...world.facilities, ...extras, ...world.rovers.flatMap((rover) => (rover.station ? [rover.station] : []))];
     ROBOTS.forEach((role, roleIndex) => {
       const seed = 9001 + roleIndex * 97;
       const loops = HOPPERS.has(role) ? hopLoops(world.gridSize, blocked, FLEET_PER_ROLE, seed) : roadLoops(world.roads, FLEET_PER_ROLE, seed);
