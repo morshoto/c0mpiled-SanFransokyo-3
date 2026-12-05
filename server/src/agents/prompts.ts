@@ -12,6 +12,7 @@ export const AGENT_PROMPT_FILES = {
   CARGO: "cargo.md",
   INSPECTOR: "inspector.md",
   PLANNER: "planner.md",
+  ADAPTIVE_REPLAN: "adaptive-replan.md",
   REVIEWER: "reviewer.md",
 } as const;
 
@@ -37,5 +38,6 @@ export const AGENT_INSTRUCTIONS: Record<AgentPromptRole, string> = {
   CARGO: loadAgentPrompt("CARGO"),
   INSPECTOR: loadAgentPrompt("INSPECTOR"),
   PLANNER: loadAgentPrompt("PLANNER"),
+  ADAPTIVE_REPLAN: loadAgentPrompt("ADAPTIVE_REPLAN"),
   REVIEWER: loadAgentPrompt("REVIEWER"),
 };

@@ -16,6 +16,7 @@ describe("Phase 1: Separate Markdown Agent Prompt Files", () => {
     "CARGO",
     "INSPECTOR",
     "PLANNER",
+    "ADAPTIVE_REPLAN",
     "REVIEWER",
   ];
 

@@ -129,6 +129,7 @@ const StrictPreviewParamsSchema = z.object({
   min_pct: z.number().nullable(),
   stages_pct: z.array(z.number()).nullable(),
   target_pct: z.number().nullable(),
+  target_base_kw: z.number().nullable(),
 });
 
 const PreviewStepSchema = z.object({

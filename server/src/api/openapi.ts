@@ -63,7 +63,7 @@ export const openApiSpec = {
         tags: ["World & Dashboard"],
         summary: "Real-time Server-Sent Events (SSE) stream",
         description:
-          "Streams initial `snapshot` followed by real-time events: `world.tick`, `agent.status`, `agent.thought`, `agent.tool_called`, `agent.tool_result`, `agent.handoff`, `incident.triggered`, `incident.resolved`, `factory.stage`, `runbook.created`, `runbook.tested`, `runbook.reviewed`, `runbook.step_updated`.",
+          "Streams initial `snapshot` followed by real-time events: `world.tick`, `agent.status`, `agent.thought`, `agent.tool_called`, `agent.tool_result`, `agent.handoff`, `incident.triggered`, `incident.resolved`, `factory.stage`, `runbook.created`, `runbook.tested`, `runbook.reviewed`, `runbook.step_updated`, `execution.anomaly_detected`, `execution.replan_started`, `execution.replan_applied`.",
         responses: {
           "200": {
             description: "SSE stream",
@@ -104,6 +104,37 @@ export const openApiSpec = {
           "202": { description: "Incident injected and approved Runbook dispatched" },
           "400": { description: "Unknown scenarioId" },
           "409": { description: "An incident is already being processed" },
+        },
+      },
+    },
+    "/api/chaos/mid-execution": {
+      post: {
+        tags: ["Operations & Chaos"],
+        summary: "Inject a secondary fault mid-execution to trigger adaptive replanning",
+        description:
+          "Injects `battery_sag`, `solar_flare`, or `warehouse_stockout` while the pipeline is in `EXECUTING`, automatically synthesizing, sandbox-testing, reviewing, and hot-swapping an adaptive recovery Runbook.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["faultType"],
+                properties: {
+                  faultType: {
+                    type: "string",
+                    enum: ["battery_sag", "solar_flare", "warehouse_stockout"],
+                  },
+                },
+              },
+              example: { faultType: "solar_flare" },
+            },
+          },
+        },
+        responses: {
+          "202": { description: "Secondary fault injected and adaptive Runbook applied" },
+          "400": { description: "Invalid faultType" },
+          "409": { description: "Pipeline not in EXECUTING stage or max replans exceeded" },
         },
       },
     },

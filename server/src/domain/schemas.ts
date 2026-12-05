@@ -41,6 +41,7 @@ export const PipelineStageSchema = z.enum([
   "REVIEW",
   "REPLANNING",
   "EXECUTING",
+  "ADAPTIVE_REPLANNING",
   "COOLING_RECOVERY",
   "RESOLVED",
 ]);
@@ -245,7 +246,10 @@ export type SafetyPrecondition = z.infer<typeof SafetyPreconditionSchema>;
 export const RunbookActionTypeSchema = z.enum([
   "ISOLATE_SUBCIRCUIT",
   "DISPATCH_SPARE_PART",
+  "REROUTE_SPARE_PART",
   "REPLACE_COOLING_PUMP",
+  "SHED_NON_CRITICAL_LOAD",
+  "RECHARGE_BATTERY_BUFFER",
   "CHECK_BATTERY_RESERVE",
   "STAGED_REENERGIZE",
   "FULL_REENERGIZE",
@@ -368,6 +372,34 @@ export const AgentStatusStateSchema = z.object({
 });
 export type AgentStatusState = z.infer<typeof AgentStatusStateSchema>;
 
+export const MidExecutionFaultTypeSchema = z.enum([
+  "battery_sag",
+  "solar_flare",
+  "warehouse_stockout",
+]);
+export type MidExecutionFaultType = z.infer<typeof MidExecutionFaultTypeSchema>;
+
+export const MidExecutionFaultRecordSchema = z.object({
+  fault_id: z.string().min(1),
+  fault_type: MidExecutionFaultTypeSchema,
+  title: z.string().min(1),
+  summary: z.string().min(1),
+  injected_at_tick: z.number().int().min(0),
+});
+export type MidExecutionFaultRecord = z.infer<
+  typeof MidExecutionFaultRecordSchema
+>;
+
+export const ExecutionProgressSchema = z.object({
+  runbook_id: z.string().min(1),
+  completed_step_ids: z.array(z.string()),
+  active_step_ids: z.array(z.string()),
+  pending_step_ids: z.array(z.string()),
+  failed_step_id: z.string().nullable(),
+  safety_violations: z.array(z.string()),
+});
+export type ExecutionProgress = z.infer<typeof ExecutionProgressSchema>;
+
 export const FactoryEventTypeSchema = z.enum([
   "world.tick",
   "agent.status",
@@ -382,6 +414,9 @@ export const FactoryEventTypeSchema = z.enum([
   "runbook.tested",
   "runbook.reviewed",
   "runbook.step_updated",
+  "execution.anomaly_detected",
+  "execution.replan_started",
+  "execution.replan_applied",
 ]);
 export type FactoryEventType = z.infer<typeof FactoryEventTypeSchema>;
 

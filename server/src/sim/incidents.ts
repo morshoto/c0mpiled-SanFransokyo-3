@@ -1,4 +1,10 @@
-import type { BuildingId, IncidentRecord, WorldState } from "../domain/index.js";
+import type {
+  BuildingId,
+  IncidentRecord,
+  MidExecutionFaultRecord,
+  MidExecutionFaultType,
+  WorldState,
+} from "../domain/index.js";
 import { cloneWorldState } from "./world.js";
 
 export interface IncidentDefinition {
@@ -78,3 +84,85 @@ export function createDefaultIncidentRegistry(): IncidentRegistry {
 }
 
 export const defaultIncidentRegistry = createDefaultIncidentRegistry();
+
+export interface MidExecutionFaultDefinition {
+  faultType: MidExecutionFaultType;
+  title: string;
+  summary: string;
+  apply: (world: WorldState) => void;
+}
+
+export interface MidExecutionFaultInjectionResult {
+  world: WorldState;
+  fault: MidExecutionFaultRecord;
+}
+
+export const MID_EXECUTION_FAULTS: Record<
+  MidExecutionFaultType,
+  MidExecutionFaultDefinition
+> = {
+  battery_sag: {
+    faultType: "battery_sag",
+    title: "Lunar Battery Bank Voltage Sag",
+    summary:
+      "Battery reserve plunged to 18% mid-recovery, violating safe re-energization reserve margin.",
+    apply: (world) => {
+      world.powerGrid.batteryReservePct = 18;
+      world.powerGrid.batteryChargeKwh = Number(
+        (world.powerGrid.batteryCapacityKwh * 0.18).toFixed(2)
+      );
+    },
+  },
+  solar_flare: {
+    faultType: "solar_flare",
+    title: "Solar Flare Array Degradation",
+    summary:
+      "Solar Array Alpha efficiency dropped to 55% (660 kW). Non-critical facility load shedding and conservative staged ramp required.",
+    apply: (world) => {
+      world.buildings.solar_array.efficiency = 0.55;
+      world.buildings.solar_array.outputKw = Number(
+        (world.buildings.solar_array.maxOutputKw * 0.55).toFixed(2)
+      );
+      world.powerGrid.solarOutputKw = world.buildings.solar_array.outputKw;
+    },
+  },
+  warehouse_stockout: {
+    faultType: "warehouse_stockout",
+    title: "Warehouse Cooling Pump Stockout",
+    summary:
+      "Logistics Warehouse cooling_pump stock depleted to 0 and primary transit unit failed inspection. Emergency part rerouting required.",
+    apply: (world) => {
+      world.buildings.warehouse.inventory.cooling_pump = 0;
+      if (world.buildings.compute_block_a.coolingPumpStatus !== "NOMINAL") {
+        world.buildings.compute_block_a.sparePumpDelivered = false;
+        world.robots.CARGO.carryingPart = null;
+      }
+    },
+  },
+};
+
+let faultCounter = 0;
+
+export function injectMidExecutionFault(
+  world: WorldState,
+  faultType: MidExecutionFaultType
+): MidExecutionFaultInjectionResult {
+  const def = MID_EXECUTION_FAULTS[faultType];
+  if (!def) {
+    throw new Error(`Unknown mid-execution fault "${String(faultType)}"`);
+  }
+
+  const next = cloneWorldState(world);
+  def.apply(next);
+
+  faultCounter += 1;
+  const fault: MidExecutionFaultRecord = {
+    fault_id: `fault-${faultType}-${next.tick}-${faultCounter}`,
+    fault_type: faultType,
+    title: def.title,
+    summary: def.summary,
+    injected_at_tick: next.tick,
+  };
+
+  return { world: next, fault };
+}

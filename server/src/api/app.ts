@@ -2,12 +2,19 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
-import { ExecutionModeSchema } from "../domain/index.js";
+import {
+  ExecutionModeSchema,
+  MidExecutionFaultTypeSchema,
+} from "../domain/index.js";
 import type { OrbitFoundryOrchestrator } from "../orchestrator/index.js";
 import { openApiSpec, renderSwaggerHtml } from "./openapi.js";
 
 const ChaosRequestSchema = z.object({
   scenarioId: z.string().min(1).default("cooling_pump_failure"),
+});
+
+const MidExecutionChaosRequestSchema = z.object({
+  faultType: MidExecutionFaultTypeSchema,
 });
 
 const ModeRequestSchema = z.object({
@@ -86,6 +93,38 @@ export function createApp(orchestrator: OrbitFoundryOrchestrator): Hono {
         ? 400
         : 409;
       return c.json({ error: message }, status);
+    }
+  });
+
+  app.post("/api/chaos/mid-execution", async (c) => {
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = MidExecutionChaosRequestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid mid-execution fault payload", details: parsed.error.issues },
+        400
+      );
+    }
+
+    try {
+      const result = await orchestrator.triggerMidExecutionChaos(
+        parsed.data.faultType
+      );
+      return c.json(
+        {
+          ok: true,
+          fault: result.fault,
+          approvedRunbook: result.approvedRunbook,
+          snapshot: orchestrator.getSnapshot(),
+        },
+        202
+      );
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Failed to trigger mid-execution chaos";
+      return c.json({ error: message }, 409);
     }
   });
 
