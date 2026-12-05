@@ -18,7 +18,7 @@ To enable `LIVE AI`, provide a dedicated OpenAI project key with Managed Agents 
 | Command | Use |
 | --- | --- |
 | `npm run dev` | Start the console and both Workers locally |
-| `npm run build` | Build the deployable Sites Worker |
+| `npm run build` | Build the Cloudflare web Worker |
 | `npm run typecheck` | Check contracts and TypeScript |
 | `npm test` | Run deterministic simulation and Factory regression tests |
 | `npm run test:e2e` | Run the Chrome/Miniflare integration suite |
@@ -36,9 +36,9 @@ To enable `LIVE AI`, provide a dedicated OpenAI project key with Managed Agents 
 
 ## Deployment shape
 
-Sites serves the authenticated UI and fixed HTTP bridge. A single Cloudflare Durable Object owns the city and SQLite ledger. Browsers obtain a short-lived one-use ticket from Sites and open a read-only WebSocket directly to the Worker. A service-bound Worker runs the cloned-world tests with a bounded input and no provider or storage binding.
+The app runs directly on Cloudflare Workers. The intended demo URL contains an unlisted path. Anyone with that link can operate the demo without signing in. The Worker rejects recognized search crawler user agents and sets robots.txt and noindex directives. The web Worker binds to the simulation Worker, whose SQLite Durable Object owns the city and issues one-use read-only stream tickets. The simulation Worker calls the isolated validator through a separate private binding.
 
-Deploy the validator before the simulation Worker. Keep the production OpenAI key on the simulation Worker and use a separate gateway credential shared by the two runtimes. Configure Sites `BACKEND_ORIGIN`, `GATEWAY_SECRET` and the owner’s Site identity (`SITES_OPERATOR_USER_ID` or `SITES_OPERATOR_EMAIL`). Bind the canonical Sites origin in the simulation Worker. The two production configurations are under `apps/validator` and `apps/server`. The Sites Worker entrypoint is emitted as `dist/server/index.js`.
+Deploy the validator, simulation Worker, then the web Worker. Configure the simulation Worker’s `APP_ORIGIN` to match the web hostname. The two application Workers share the `GATEWAY_SECRET`. Configure a random 32-character hex `DEMO_LINK_TOKEN` on the web Worker and `OPENAI_API_KEY` on the simulation Worker. The review path is `/demo/<token>/`. Build the web module at `dist/cloudflare/web.js`. Keep the validator and simulation Worker behind the service bindings.
 
 ## Record the 90-second English demo
 

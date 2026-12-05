@@ -17,7 +17,7 @@ import { createState, projectFrame, type AgentState, type Recording, type RoomSt
 
 interface Env extends AiEnvironment {
   GATEWAY_SECRET: string;
-  SITE_ORIGIN: string;
+  APP_ORIGIN: string;
   SIM_SEED?: string;
   DEMO_MODE?: Mode;
   VALIDATOR: Fetcher;
@@ -139,7 +139,7 @@ export class OrbitRoom extends DurableObject<Env> {
     if (url.pathname === "/api/artifacts" && request.method === "GET") {
       return Response.json({ current: this.bootstrap(operator).frame, recording: this.recording }, { headers: noStore });
     }
-    if (url.pathname === "/api/ws-ticket" && request.method === "POST") return this.issueTicket(url);
+    if (url.pathname === "/api/ws-ticket" && request.method === "POST") return this.issueTicket(url, request.headers.get("X-Orbit-Stream-Path"));
     if (url.pathname === "/api/stream" && request.method === "GET") return this.upgrade(request);
     if (url.pathname === "/api/control" && request.method === "POST") {
       if (!operator) return errorResponse("Operator access is required.", 403);
@@ -162,7 +162,7 @@ export class OrbitRoom extends DurableObject<Env> {
     return errorResponse("Unknown simulation route.", 404);
   }
 
-  private async issueTicket(url: URL) {
+  private async issueTicket(url: URL, streamPath: string | null) {
     const token = crypto.randomUUID().replaceAll("-", "") + crypto.randomUUID().replaceAll("-", "");
     const hash = await hashCanonical(token);
     const expiresAt = Date.now() + 45_000;
@@ -170,14 +170,14 @@ export class OrbitRoom extends DurableObject<Env> {
       this.ctx.storage.sql.exec("DELETE FROM tickets WHERE expires_at <= ?", Date.now());
       this.ctx.storage.sql.exec("INSERT INTO tickets VALUES (?, ?)", hash, expiresAt);
     });
-    url.pathname = "/api/stream";
+    url.pathname = streamPath && /^\/demo\/[a-f0-9]{32}\/api\/stream$/.test(streamPath) ? streamPath : "/api/stream";
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.search = "";
     return Response.json({ url: url.href, token, expiresAt } satisfies StreamTicket, { headers: noStore });
   }
 
   private async upgrade(request: Request): Promise<Response> {
-    if (request.headers.get("Origin") !== this.env.SITE_ORIGIN) return errorResponse("Invalid stream origin.", 403);
+    if (request.headers.get("Origin") !== this.env.APP_ORIGIN) return errorResponse("Invalid stream origin.", 403);
     const protocols = request.headers.get("Sec-WebSocket-Protocol")?.split(",").map((entry) => entry.trim()) ?? [];
     const token = protocols[1];
     if (protocols[0] !== STREAM_PROTOCOL || protocols.length !== 2 || !/^[a-f0-9]{64}$/.test(token ?? "")) return errorResponse("Missing stream ticket.", 401);

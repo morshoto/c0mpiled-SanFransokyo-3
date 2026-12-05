@@ -15,7 +15,7 @@ interface TelemetryState {
 const UI_UPDATE_MS = 250;
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(path, { cache: "no-store", ...options });
+  const response = await fetch(new URL(path.slice(1), window.location.href), { cache: "no-store", ...options });
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { message?: unknown; error?: unknown } | null;
     const message = [body?.message, body?.error].find((value): value is string => typeof value === "string");

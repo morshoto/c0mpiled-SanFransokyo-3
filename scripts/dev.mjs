@@ -32,7 +32,7 @@ const miniflare = new Miniflare(convertV4MiniflareOptions({
       name: "orbit-foundry-sim",
       script: serverScript,
       compatibilityFlags: ["nodejs_compat"],
-      bindings: { ...env, SITE_ORIGIN: origin, GATEWAY_SECRET: secret },
+      bindings: { ...env, APP_ORIGIN: origin, GATEWAY_SECRET: secret },
       serviceBindings: { VALIDATOR: "orbit-foundry-validator" },
       durableObjects: { ORBIT_ROOM: { className: "OrbitRoom", useSQLite: true } },
     },

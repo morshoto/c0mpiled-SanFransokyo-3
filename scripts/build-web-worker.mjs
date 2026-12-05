@@ -22,14 +22,15 @@ for (const entry of await readdir(directory, { recursive: true, withFileTypes: t
   assets[`/${path.slice(directory.length + 1)}`] = { type, data: (await readFile(path)).toString("base64") };
 }
 if (!assets["/index.html"]) throw new Error("The Vite build is missing index.html.");
-await mkdir("dist/server", { recursive: true });
+await mkdir("dist/cloudflare", { recursive: true });
 await build({
   bundle: true,
   format: "esm",
   platform: "browser",
-  outfile: "dist/server/index.js",
+  minify: true,
+  outfile: "dist/cloudflare/web.js",
   stdin: {
-    contents: `import { createSiteGateway } from './apps/web/src/site-worker.ts'; export default createSiteGateway(${JSON.stringify(assets)});`,
+    contents: `import { createWebWorker } from './apps/web/src/cloudflare-worker.ts'; export default createWebWorker(${JSON.stringify(assets)});`,
     resolveDir: process.cwd(),
   },
 });
