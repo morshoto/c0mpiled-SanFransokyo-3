@@ -1,10 +1,10 @@
-import { ROBOTS, TICK_SECONDS, planSchema } from "../../contracts/src/index";
+import { ALL_ROBOTS, ROBOTS, TICK_SECONDS, planSchema, robotRoleOf } from "../../contracts/src/index";
 import type {
-  CommandReceipt, EngineCommand, EngineOperation, RecoveryPlan, RecoveryStep, RobotRole, WorldEvent,
+  CommandReceipt, EngineCommand, EngineOperation, RecoveryPlan, RecoveryStep, RobotRole, RoverId, WorldEvent,
 } from "../../contracts/src/index";
 import {
-  CELL_METERS, PART_PRICE_USD, PUMP_ID, ROVER_DRIVE_WATTS, ROVER_IDLE_WATTS, ROVER_SPEED_METERS_PER_SECOND,
-  ROVER_STATIONS, ROVER_TOOL_WATTS, SWITCHBOARD_ID, THERMAL_RESUME_K, WAREHOUSE_ID,
+  ALL_ROVER_STATIONS, CELL_METERS, PART_PRICE_USD, PUMP_ID, ROVER_DRIVE_WATTS, ROVER_IDLE_WATTS, ROVER_SPEED_METERS_PER_SECOND,
+  ROVER_TOOL_WATTS, SWITCHBOARD_ID, THERMAL_RESUME_K, WAREHOUSE_ID,
 } from "./scenario";
 import { canTransferHabitatLoad, primaryCoolingFlow } from "./physics";
 import { canHop, cellKey, distance, findPath, reservedRoadCells, roadIsClosed, sameCell } from "./roads";
@@ -153,8 +153,10 @@ function operationIssue(world: WorldState, command: EngineCommand, finishing = f
 
 function validEnvelope(command: EngineCommand): boolean {
   const authorization = command.authorization;
+  const unitId = command.roverId ?? command.role;
   return typeof command.commandId === "string" && VALID_ID.test(command.commandId)
     && typeof command.targetId === "string" && VALID_ID.test(command.targetId) && ROBOTS.includes(command.role)
+    && ALL_ROBOTS.includes(unitId) && robotRoleOf(unitId) === command.role
     && !!authorization && (authorization.kind === "diagnostic"
       || (authorization.kind === "approved" && typeof authorization.planHash === "string" && PLAN_HASH.test(authorization.planHash)
         && typeof authorization.stepId === "string" && VALID_ID.test(authorization.stepId)));
@@ -166,10 +168,11 @@ export function acceptCommand(world: WorldState, command: EngineCommand): Comman
   if (command.simulationId !== world.simulationId) return rejected("Command belongs to a different simulation");
   if (!validEnvelope(command)) return rejected("Invalid command envelope");
 
+  const unitId: RoverId = command.roverId ?? command.role;
   const key = `command/${commandId}`;
   const authorization = command.authorization;
   const signature = JSON.stringify([
-    command.role, command.op, command.targetId, authorization.kind,
+    command.role, command.roverId ?? null, command.op, command.targetId, authorization.kind,
     authorization.kind === "approved" ? [authorization.planHash, authorization.stepId] : null,
   ]);
   const previous = world.receipts[key];
@@ -184,9 +187,9 @@ export function acceptCommand(world: WorldState, command: EngineCommand): Comman
   const issue = authorizationIssue(world, command, true) ?? operationIssue(world, command);
   if (issue) return record(rejected(issue));
 
-  const rover = world.rovers[command.role];
+  const rover = world.rovers[unitId];
   if (rover.task || (rover.nextCell && !world.roleStations)) return record(rejected("Rover is already under assignment"));
-  const staticRoute = findPath(world, rover.nextCell ?? rover.cell, target, new Set(), false, canHop(command.role));
+  const staticRoute = findPath(world, rover.nextCell ?? rover.cell, target, new Set(), false, canHop(unitId));
   if (!staticRoute) return record(rejected("No passable road reaches the target"));
   const workTicks = Math.ceil(WORK_SECONDS[command.op] / TICK_SECONDS);
   const minimumJoules = (staticRoute.length + (rover.nextCell ? 1 - rover.distanceOnEdgeMeters / CELL_METERS : 0)) * DRIVE_EDGE_JOULES
@@ -219,8 +222,8 @@ function finish(world: WorldState, rover: RoverRuntime, task: RoverTask, events:
   if (!problem && authorization.kind === "approved") world.authority?.completed.push(authorization.stepId);
   rover.task = null;
   rover.state = problem ? "blocked" : "standby";
-  events.push({ tick: world.tick, type: problem ? "command.failed" : "command.completed", commandId, targetId, role,
-    message: problem ?? `${role} completed ${op.replaceAll("_", " ")} at ${facility(world, targetId).label}` });
+  events.push({ tick: world.tick, type: problem ? "command.failed" : "command.completed", commandId, targetId, role, roverId: rover.id,
+    message: problem ?? `${rover.id} completed ${op.replaceAll("_", " ")} at ${facility(world, targetId).label}` });
 }
 
 function performOperation(world: WorldState, task: RoverTask, events: WorldEvent[]): void {
@@ -317,7 +320,7 @@ function idleRover(rover: RoverRuntime): void {
 
 function returnToStation(world: WorldState, rover: RoverRuntime): boolean {
   if (!world.roleStations) return false;
-  const station = ROVER_STATIONS[rover.role];
+  const station = ALL_ROVER_STATIONS[rover.id];
   if (rover.nextCell) {
     advanceEdge(world, rover);
     if (sameCell(rover.cell, station)) rover.state = "at station";
@@ -328,9 +331,9 @@ function returnToStation(world: WorldState, rover: RoverRuntime): boolean {
     return false;
   }
   const plan = world.authority;
-  if (plan?.plan.steps.some((step) => step.role === rover.role && !plan.completed.includes(step.id))) return false;
+  if (rover.id === rover.role && plan?.plan.steps.some((step) => step.role === rover.role && !plan.completed.includes(step.id))) return false;
   if (rover.batteryJoules < DRIVE_EDGE_JOULES) return false;
-  const path = findPath(world, rover.cell, station, reservedRoadCells(world, rover.role), true, canHop(rover.role));
+  const path = findPath(world, rover.cell, station, reservedRoadCells(world, rover.id), true, canHop(rover.id));
   if (!path?.length) return false;
   rover.state = "returning to station";
   rover.nextCell = path[0];
@@ -401,9 +404,9 @@ function advanceRover(world: WorldState, rover: RoverRuntime, events: WorldEvent
   }
   if (adjacent) return beginWork(world, rover, task, events);
 
-  const blocked = reservedRoadCells(world, rover.role);
-  if (!task.path.length || blocked.has(cellKey(task.path[0])) || (!canHop(rover.role) && roadIsClosed(world, task.path[0]))) {
-    const path = findPath(world, rover.cell, target, blocked, false, canHop(rover.role));
+  const blocked = reservedRoadCells(world, rover.id);
+  if (!task.path.length || blocked.has(cellKey(task.path[0])) || (!canHop(rover.id) && roadIsClosed(world, task.path[0]))) {
+    const path = findPath(world, rover.cell, target, blocked, false, canHop(rover.id));
     if (!path?.length) {
       rover.state = "waiting for route";
       idleRover(rover);
@@ -420,5 +423,5 @@ function advanceRover(world: WorldState, rover: RoverRuntime, events: WorldEvent
 }
 
 export function advanceRovers(world: WorldState, events: WorldEvent[]): void {
-  for (const role of ROBOTS) advanceRover(world, world.rovers[role], events);
+  for (const id of ALL_ROBOTS) advanceRover(world, world.rovers[id], events);
 }

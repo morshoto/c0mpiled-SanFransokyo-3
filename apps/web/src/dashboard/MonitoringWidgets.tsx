@@ -416,10 +416,10 @@ export function ResourceInventoryWidget({
     }));
 
     const roverRows: InventoryRow[] = frame.world.rovers.map((rover) => ({
-      id: `rover-${rover.role.toLowerCase()}`,
-      selection: { kind: "rover", id: rover.role },
-      name: `${roleName[rover.role]} Rover`,
-      sub: roleDuty[rover.role],
+      id: `rover-${rover.id.toLowerCase()}`,
+      selection: { kind: "rover", id: rover.id },
+      name: `${roleName[rover.id]} Rover`,
+      sub: roleDuty[rover.id],
       kind: "rover",
       category: "Field rover",
       status: titleCase(rover.state),

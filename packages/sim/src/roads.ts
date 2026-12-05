@@ -1,5 +1,5 @@
-import type { Cell, RobotRole } from "../../contracts/src/index";
-import { HOPPERS, ROBOTS } from "../../contracts/src/index";
+import type { Cell, RobotRole, RoverId } from "../../contracts/src/index";
+import { ALL_ROBOTS, HOPPERS, robotRoleOf } from "../../contracts/src/index";
 import { GRID_SIZE } from "./scenario";
 import type { WorldState } from "./state";
 
@@ -17,11 +17,11 @@ export function distance(a: Cell, b: Cell): number {
   return Math.abs(a.x - b.x) + Math.abs(a.z - b.z);
 }
 
-export function reservedRoadCells(world: WorldState, role: RobotRole): Set<number> {
+export function reservedRoadCells(world: WorldState, selfId: RoverId): Set<number> {
   const reserved = new Set<number>();
-  for (const otherRole of ROBOTS) {
-    if (otherRole === role) continue;
-    const rover = world.rovers[otherRole];
+  for (const otherId of ALL_ROBOTS) {
+    if (otherId === selfId) continue;
+    const rover = world.rovers[otherId];
     reserved.add(cellKey(rover.cell));
     if (rover.nextCell) reserved.add(cellKey(rover.nextCell));
   }
@@ -49,8 +49,8 @@ function tracePath(node: SearchNode): Cell[] {
   return reverse.reverse();
 }
 
-export function canHop(role: RobotRole): boolean {
-  return HOPPERS.has(role);
+export function canHop(role: RobotRole | RoverId): boolean {
+  return HOPPERS.has(robotRoleOf(role));
 }
 
 function hopCells(world: WorldState): Set<number> {

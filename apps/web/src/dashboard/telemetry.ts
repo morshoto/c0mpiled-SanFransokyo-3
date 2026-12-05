@@ -414,7 +414,7 @@ export function evaluateAlertPolicies(frame: Frame): AlertPolicy[] {
       resource: erroredRoles[0]
         ? `${roleName[erroredRoles[0].role]} agent`
         : lowestRover
-          ? `${roleName[lowestRover.role]} rover`
+          ? `${roleName[lowestRover.id]} rover`
           : "Operations crew",
       detail: erroredRoles.length > 0
         ? `${erroredRoles.map((r) => roleName[r.role]).join(", ")} reported a session error.`

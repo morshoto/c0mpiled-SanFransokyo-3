@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { OPS, ROBOTS, planSchema } from "../../../packages/contracts/src/index.ts";
+import { ALL_ROBOTS, OPS, ROBOTS, planSchema, robotRoleOf } from "../../../packages/contracts/src/index.ts";
 import { BATTERIES, CELL_METERS, FACILITIES, GRID_SIZE, LOOPS, NETWORK, ROVER_BATTERY_JOULES } from "../../../packages/sim/src/scenario.ts";
 import type { WorldState } from "../../../packages/sim/src/state.ts";
 
@@ -11,6 +11,7 @@ const finite = z.number().finite();
 const quantity = finite.nonnegative();
 const fraction = quantity.max(1);
 const role = z.enum(ROBOTS);
+const roverId = z.enum(ALL_ROBOTS);
 const coordinate = natural.max(GRID_SIZE - 1);
 const cell = z.strictObject({ x: coordinate, z: coordinate });
 const roadCells = z.array(cell).max(GRID_SIZE ** 2);
@@ -34,6 +35,7 @@ const command = z.strictObject({
   commandId: id,
   simulationId: id,
   role,
+  roverId: roverId.optional(),
   op: z.enum([...OPS, "move"]),
   targetId: facilityId,
   authorization: z.discriminatedUnion("kind", [
@@ -42,6 +44,7 @@ const command = z.strictObject({
   ]),
 });
 const rover = z.strictObject({
+  id: roverId,
   role,
   cell,
   nextCell: cell.nullable(),
@@ -77,7 +80,7 @@ export const worldSchema = z.strictObject({
     from: facilityId, to: facilityId, kind: z.enum(["power", "cooling", "communications"]), active: z.boolean(),
   })).max(NETWORK.length),
   disconnectedLinks: z.array(details).max(NETWORK.length),
-  rovers: z.record(role, rover).refine((entries) => ROBOTS.every((role) => entries[role].role === role)),
+  rovers: z.record(roverId, rover).refine((entries) => ALL_ROBOTS.every((unit) => entries[unit].id === unit && entries[unit].role === robotRoleOf(unit))),
   metrics: z.strictObject({
     customerCount: natural, activeCustomers: natural, demand: quantity, served: quantity, billableHours: quantity,
     unservedHours: quantity, revenue: quantity, partsCost: quantity, operatingCost: quantity, cash: finite,

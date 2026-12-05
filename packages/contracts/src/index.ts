@@ -1,11 +1,23 @@
 import { z } from "zod";
 
 export const ROBOTS = ["GRID", "THERMAL", "CARGO", "INSPECTOR"] as const;
-export const ROLES = ["PLANNER", "REVIEWER", ...ROBOTS] as const;
+export const SUPPORT_ROBOTS = [
+  "GRID-2", "GRID-3", "GRID-4", "GRID-5",
+  "THERMAL-2", "THERMAL-3", "THERMAL-4", "THERMAL-5",
+  "CARGO-2", "CARGO-3", "CARGO-4", "CARGO-5",
+  "INSPECTOR-2", "INSPECTOR-3", "INSPECTOR-4", "INSPECTOR-5",
+] as const;
+export const ALL_ROBOTS = [...ROBOTS, ...SUPPORT_ROBOTS] as const;
 export type RobotRole = (typeof ROBOTS)[number];
+export type RoverId = (typeof ALL_ROBOTS)[number];
+export const ROLES = ["PLANNER", "REVIEWER", ...ALL_ROBOTS] as const;
 /** Rovers that hop across the regolith on thrusters instead of driving on roads. */
 export const HOPPERS: ReadonlySet<RobotRole> = new Set<RobotRole>(["INSPECTOR"]);
 export type Role = (typeof ROLES)[number];
+export function robotRoleOf(id: RoverId | RobotRole): RobotRole {
+  const dash = id.indexOf("-");
+  return (dash === -1 ? id : id.slice(0, dash)) as RobotRole;
+}
 export const MODES = ["LIVE AI", "RULES", "REPLAY"] as const;
 export type Mode = (typeof MODES)[number];
 export const TICK_SECONDS = 0.2;
@@ -22,6 +34,7 @@ export interface Facility extends Cell {
   status: string;
 }
 export interface Rover extends Cell {
+  id: RoverId;
   role: RobotRole;
   station?: Cell;
   battery: number;
@@ -100,6 +113,7 @@ export interface WorldEvent {
   commandId?: string;
   targetId?: string;
   role?: RobotRole;
+  roverId?: RoverId;
 }
 
 export const OPS = ["isolate", "reroute", "pickup", "deliver", "repair", "test_power", "inspect", "resume_service"] as const;
@@ -109,6 +123,7 @@ export interface EngineCommand {
   commandId: string;
   simulationId: string;
   role: RobotRole;
+  roverId?: RoverId;
   op: EngineOperation;
   targetId: string;
   authorization: { kind: "diagnostic" } | { kind: "approved"; planHash: string; stepId: string };
