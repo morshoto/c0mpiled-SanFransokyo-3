@@ -20,7 +20,7 @@ import {
 import type { TimeWindow } from "./dashboard/telemetry.ts";
 import { TimeSeriesWidget } from "./dashboard/TimeSeriesWidget.tsx";
 import type { ChartSeries, ChartThreshold } from "./dashboard/TimeSeriesWidget.tsx";
-import { AlertPoliciesWidget, LogsExplorerWidget, MissionKpiStrip, ResourceInventoryWidget, SectionGroup, SloAndGaugesStrip } from "./dashboard/MonitoringWidgets.tsx";
+import { AlertPoliciesWidget, LogsExplorerWidget, ResourceInventoryWidget, SectionGroup, SloAndGaugesStrip } from "./dashboard/MonitoringWidgets.tsx";
 
 type DashboardSection = "overview" | "metrics" | "alerts" | "infrastructure" | "logs";
 
@@ -389,8 +389,7 @@ export function Dashboard({
 
       {section === "overview" && (
         <div className="cm-stack">
-          <SectionGroup title="Service health" subtitle="Mission KPIs, SLO compliance, and operating envelopes">
-            <MissionKpiStrip frame={frame} />
+          <SectionGroup title="Service health" subtitle="Delivery, SLO compliance, and operating envelopes">
             <SloAndGaugesStrip frame={frame} slo={slo} />
           </SectionGroup>
 

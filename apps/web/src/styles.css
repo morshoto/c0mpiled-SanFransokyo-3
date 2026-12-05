@@ -345,22 +345,6 @@ button { -webkit-tap-highlight-color: transparent; }
 .cm-section-body { display: grid; gap: 14px; min-width: 0; }
 
 /* Grid Layouts */
-.cm-mission-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; }
-.cm-scorecard { position: relative; min-width: 0; padding: 14px 16px; border-right: 1px solid var(--line-soft); }
-.cm-scorecard:last-child { border-right: 0; }
-.cm-scorecard.is-featured.tone-good { background: linear-gradient(125deg, #1d2f29, var(--surface) 78%); }
-.cm-scorecard.is-featured.tone-warn { background: linear-gradient(125deg, #2d261a, var(--surface) 78%); }
-.cm-scorecard.is-featured.tone-alert { background: linear-gradient(125deg, #331f1d, var(--surface) 78%); }
-.cm-scorecard strong { display: block; margin: 7px 0 4px; font: 650 clamp(1.22rem, 1.9vw, 1.62rem)/1.08 var(--mono); letter-spacing: -.045em; font-variant-numeric: tabular-nums; color: var(--text); }
-.cm-scorecard strong small { font-size: .68em; font-weight: 500; color: var(--muted); }
-.cm-scorecard strong.tone-good { color: var(--good); }
-.cm-scorecard strong.tone-warn { color: var(--warning); }
-.cm-scorecard strong.tone-alert { color: var(--alert); }
-.cm-score-meter { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: #222e35; }
-.cm-score-meter i { display: block; height: 100%; transition: width .25s linear; }
-.cm-score-meter i.tone-good { background: var(--good); }
-.cm-score-meter i.tone-warn { background: var(--warning); }
-.cm-score-meter i.tone-alert { background: var(--alert); }
 .cm-kpi-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .cm-charts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; min-width: 0; }
 .cm-three-col { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; min-width: 0; }
@@ -373,14 +357,17 @@ button { -webkit-tap-highlight-color: transparent; }
 
 /* SLO & Gauge Cards */
 .cm-kpi-card { display: flex; flex-direction: column; justify-content: space-between; padding: 14px 16px; gap: 10px; }
+.cm-slo-card.tone-alert { border-color: #6a4038; background: linear-gradient(135deg, #2b1b19, var(--surface) 72%); }
+.cm-slo-card.tone-warn { border-color: #5d4e34; background: linear-gradient(135deg, #262017, var(--surface) 72%); }
 .cm-kpi-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .cm-kpi-head h3 { font-size: .82rem; font-weight: 660; color: var(--secondary); }
-.cm-slo-body { display: grid; gap: 8px; padding-block: 4px; }
+.cm-slo-body { display: grid; gap: 10px; padding-block: 4px; }
+.cm-slo-primary-row { display: grid; gap: 4px; }
 .cm-slo-number { font: 650 1.95rem/1.05 var(--mono); letter-spacing: -.045em; }
 .cm-slo-number.tone-good { color: var(--good); }
 .cm-slo-number.tone-warn { color: var(--warning); }
 .cm-slo-number.tone-alert { color: var(--alert); }
-.cm-slo-target { color: var(--muted); font-size: .72rem; }
+.cm-slo-unit-meta { color: var(--muted); font: 500 .7rem var(--mono); }
 .cm-slo-bar-wrap { display: grid; gap: 5px; margin-top: 2px; }
 .cm-slo-bar-labels { display: flex; justify-content: space-between; color: var(--muted); font: 500 .67rem var(--mono); }
 .cm-meter-track { height: 5px; border-radius: 999px; background: #232f37; overflow: hidden; }
@@ -555,8 +542,6 @@ html:has(.drawer[open]) { overflow: hidden; }
 }
 
 @media (max-width: 1120px) {
-  .cm-mission-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .cm-scorecard { border-bottom: 1px solid var(--line-soft); }
   .cm-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cm-three-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -608,8 +593,6 @@ html:has(.drawer[open]) { overflow: hidden; }
   .mode-select { padding-right: 22px; }
   .primary-button { padding-inline: 8px; }
   .telemetry-item { padding: 7px 10px; }
-  .cm-mission-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .cm-scorecard:last-child { grid-column: span 2; border-bottom: 0; }
   .metric-note { font-size: .66rem; }
   .map-heading { padding: 8px 7px; min-height: 57px; }
   .map-title { gap: 6px; }

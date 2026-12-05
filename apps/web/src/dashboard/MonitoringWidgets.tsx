@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { TICK_SECONDS } from "../../../../packages/contracts/src/index.ts";
 import type { Frame, TraceEntry } from "../../../../packages/contracts/src/index.ts";
-import { celsius, elapsed, facilityKind, integer, kw, one, pct, roleDuty, roleName, stableUsd, temperature, titleCase } from "../format.ts";
+import { celsius, elapsed, facilityKind, integer, kw, one, pct, roleDuty, roleName, temperature, titleCase } from "../format.ts";
 import {
   BATTERY_LOW_KWH,
   BATTERY_MAX_KWH,
@@ -12,7 +12,6 @@ import {
   WARNING_CELSIUS,
   computeNetworkSummary,
   fulfillmentTone,
-  runFinished,
 } from "./telemetry.ts";
 import type { AlertPolicy, AlertSeverity, SloSummary } from "./telemetry.ts";
 
@@ -144,69 +143,6 @@ function GaugeCard({
   );
 }
 
-export function MissionKpiStrip({ frame }: { frame: Frame }) {
-  const { metrics } = frame.world;
-  const fulfilled = metrics.demand > 0 ? metrics.served / metrics.demand : undefined;
-  const serviceTone = fulfillmentTone(fulfilled);
-  const impactedCustomers = Math.max(0, metrics.customerCount - metrics.activeCustomers);
-  const customerTone = impactedCustomers === 0 ? "neutral" : serviceTone === "alert" ? "alert" : "warn";
-  const clockNote = runFinished(frame)
-    ? "Run complete"
-    : frame.speed === 0
-      ? (frame.world.tick === 0 ? "Ready to start" : "Paused")
-      : `Running at ${frame.speed}×`;
-
-  return (
-    <div className="cm-mission-kpis" aria-label="Mission KPI scorecards">
-      <div className={`cm-scorecard is-featured tone-${serviceTone}`}>
-        <span className="metric-name">Service delivered</span>
-        <strong className={`tone-${serviceTone}`}>{fulfilled === undefined ? "—" : pct(fulfilled)}</strong>
-        <span className="metric-note">{metrics.demand > 0 ? "Share of requested compute" : "No service demand"}</span>
-        {fulfilled !== undefined && (
-          <span className="cm-score-meter" aria-hidden="true">
-            <i className={`tone-${serviceTone}`} style={{ width: `${Math.max(0, Math.min(1, fulfilled)) * 100}%` }} />
-          </span>
-        )}
-      </div>
-
-      <div className={`cm-scorecard tone-${customerTone}`}>
-        <span className="metric-name">Enterprise customers</span>
-        <strong className={impactedCustomers > 0 ? `tone-${customerTone}` : undefined}>
-          {integer(metrics.activeCustomers)} <small>/ {integer(metrics.customerCount)}</small>
-        </strong>
-        <span className="metric-note">
-          {impactedCustomers > 0 ? `${integer(impactedCustomers)} impacted` : "All contracts active"}
-        </span>
-      </div>
-
-      <div className="cm-scorecard">
-        <span className="metric-name">Compute delivered</span>
-        <strong className={serviceTone === "alert" || serviceTone === "warn" ? `tone-${serviceTone}` : undefined}>
-          {integer(metrics.served)} <small>/ {integer(metrics.demand)}</small>
-        </strong>
-        <span className="metric-note">Requested accelerator units</span>
-        {fulfilled !== undefined && (
-          <span className="cm-score-meter" aria-hidden="true">
-            <i className={`tone-${serviceTone}`} style={{ width: `${Math.max(0, Math.min(1, fulfilled)) * 100}%` }} />
-          </span>
-        )}
-      </div>
-
-      <div className="cm-scorecard">
-        <span className="metric-name">Accrued revenue</span>
-        <strong>{stableUsd(metrics.revenue)}</strong>
-        <span className="metric-note">Usage billed · USD</span>
-      </div>
-
-      <div className="cm-scorecard">
-        <span className="metric-name">Simulation time</span>
-        <strong>{elapsed(frame.world.simTime)}</strong>
-        <span className="metric-note">{clockNote}</span>
-      </div>
-    </div>
-  );
-}
-
 export function SloAndGaugesStrip({ frame, slo }: { frame: Frame; slo: SloSummary }) {
   const { metrics } = frame.world;
   const peakC = celsius(metrics.maxKelvin);
@@ -224,27 +160,46 @@ export function SloAndGaugesStrip({ frame, slo }: { frame: Frame; slo: SloSummar
   const batteryTone = batteryRatio < 0.2 ? "alert" : batteryRatio < 0.35 ? "warn" : "good";
   const batteryStatus = batteryRatio < 0.2 ? "Low" : batteryRatio < 0.35 ? "Draining" : "Healthy";
 
+  const fulfilled = metrics.demand > 0 ? metrics.served / metrics.demand : 1;
+  const serviceTone = fulfillmentTone(fulfilled);
   const sloTone = slo.burnState === "exhausted" ? "alert" : slo.burnState === "burning" ? "warn" : "good";
-  const sloStatus = slo.burnState === "exhausted" ? "Exhausted" : slo.burnState === "burning" ? "Burning" : "Healthy";
+  const headlineTone = serviceTone === "alert" || sloTone === "alert"
+    ? "alert"
+    : serviceTone === "warn" || sloTone === "warn"
+      ? "warn"
+      : "good";
+  const sloStatus = serviceTone === "alert"
+    ? "Degraded"
+    : slo.burnState === "exhausted"
+      ? "Budget exhausted"
+      : slo.burnState === "burning"
+        ? "Burning"
+        : "Healthy";
 
   return (
-    <div className="cm-kpi-strip" aria-label="Service health gauges">
-      <section className="panel cm-kpi-card cm-slo-card" aria-label="Availability SLO">
+    <div className="cm-kpi-strip" aria-label="Service health">
+      <section className={`panel cm-kpi-card cm-slo-card tone-${headlineTone}`} aria-label="Service delivery and SLO">
         <div className="cm-kpi-head">
-          <h3>Availability SLO</h3>
-          <span className={`cm-state-text tone-${sloTone}`}>
+          <h3>Service &amp; SLO</h3>
+          <span className={`cm-state-text tone-${headlineTone}`}>
             <i className="status-dot" />
             {sloStatus}
           </span>
         </div>
 
         <div className="cm-slo-body">
-          <strong className={`cm-slo-number tone-${sloTone}`}>{pct(slo.availability)}</strong>
-          <span className="cm-slo-target">Target {pct(slo.target)} · {one(slo.outageSeconds)} s outage</span>
+          <div className="cm-slo-primary-row">
+            <strong className={`cm-slo-number tone-${serviceTone === "neutral" ? "good" : serviceTone}`}>
+              {pct(fulfilled)}
+            </strong>
+            <span className="cm-slo-unit-meta">
+              {integer(metrics.served)} / {integer(metrics.demand)} u · {integer(metrics.activeCustomers)}/{integer(metrics.customerCount)} cust
+            </span>
+          </div>
           <div className="cm-slo-bar-wrap">
             <div className="cm-slo-bar-labels">
-              <span>Error budget</span>
-              <span>{pct(slo.budgetRemainingRatio)}</span>
+              <span>SLO {pct(slo.availability)} (target {pct(slo.target)})</span>
+              <span>Budget {pct(slo.budgetRemainingRatio)}</span>
             </div>
             <div className="cm-meter-track" role="progressbar" aria-valuenow={Math.round(slo.budgetRemainingRatio * 100)} aria-valuemin={0} aria-valuemax={100}>
               <i className={`tone-${sloTone}`} style={{ width: `${Math.max(0, Math.min(100, slo.budgetRemainingRatio * 100))}%` }} />
@@ -252,7 +207,9 @@ export function SloAndGaugesStrip({ frame, slo }: { frame: Frame; slo: SloSummar
           </div>
         </div>
 
-        <p className="cm-kpi-foot">{one(slo.budgetRemainingSeconds)} s of {one(slo.budgetSeconds)} s budget left</p>
+        <p className="cm-kpi-foot">
+          {one(slo.budgetRemainingSeconds)} s budget left · {one(slo.outageSeconds)} s outage
+        </p>
       </section>
 
       <GaugeCard
