@@ -296,7 +296,7 @@ export class CommanderAgent {
           note: z.string().nullable(),
         }),
         execute: async ({ type, value, note }) =>
-          recordExtra(
+          recordExtra<OperatorConstraint | { error: string }>(
             "add_operator_constraint",
             { type, value, note: note ?? "" },
             () => {
