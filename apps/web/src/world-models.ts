@@ -377,6 +377,67 @@ export class LunarModels {
     return group;
   }
 
+  /** Quad-rotor builder drone with a module slung underneath. */
+  builderDrone() {
+    const group = new THREE.Group();
+    const amber = this.standard("#e7b25d");
+    this.box(group, this.white, [0.3, 0.07, 0.3], [0, 0, 0]);
+    this.box(group, amber, [0.31, 0.02, 0.1], [0, 0.045, 0]);
+    this.box(group, this.dark, [0.56, 0.025, 0.035], [0, 0.01, 0]).rotation.y = Math.PI / 4;
+    this.box(group, this.dark, [0.56, 0.025, 0.035], [0, 0.01, 0]).rotation.y = -Math.PI / 4;
+    const rotorMaterial = this.basic("#b9c6cf", 0.35);
+    const rotors: THREE.Mesh[] = [];
+    for (const [x, z] of [[0.2, 0.2], [-0.2, 0.2], [0.2, -0.2], [-0.2, -0.2]] as const) {
+      const rotor = this.place(group, this.cylinder, rotorMaterial, [0.2, 0.008, 0.2], [x, 0.035, z]);
+      rotors.push(rotor);
+    }
+    this.box(group, this.dark, [0.012, 0.16, 0.012], [0, -0.1, 0]);
+    const block = this.box(group, amber, [0.17, 0.12, 0.17], [0, -0.23, 0]);
+    group.traverse((object) => { object.raycast = () => {}; });
+    return { group, block, rotors };
+  }
+
+  /** Blueprint outline, scaffold and work light for a construction site of the given footprint. */
+  constructionKit(width: number, depth: number, height: number) {
+    const blueprintMaterial = this.basic("#7fd8ff", 0.55);
+    const blueprint = new THREE.LineSegments(
+      this.rememberGeometry(new THREE.EdgesGeometry(new THREE.BoxGeometry(width, height, depth))),
+      new THREE.LineBasicMaterial({ color: "#7fd8ff", transparent: true, opacity: 0.55, toneMapped: false }),
+    );
+    this.rememberMaterial(blueprint.material as THREE.Material);
+    blueprint.position.y = height / 2;
+    const stakes = new THREE.Group();
+    for (const [x, z] of [[1, 1], [-1, 1], [1, -1], [-1, -1]] as const) {
+      this.place(stakes, this.cube, blueprintMaterial, [0.04, 0.22, 0.04], [x * (width / 2 + 0.08), 0.11, z * (depth / 2 + 0.08)]);
+    }
+    const footprint = this.place(stakes, this.plane, this.basic("#7fd8ff", 0.06), [width + 0.16, depth + 0.16, 1], [0, 0.02, 0]);
+    footprint.rotation.x = -Math.PI / 2;
+    const scaffold = new THREE.Group();
+    const pole = this.standard("#9aa6ae");
+    for (const [x, z] of [[1, 1], [-1, 1], [1, -1], [-1, -1]] as const) {
+      this.place(scaffold, this.cube, pole, [0.035, 1, 0.035], [x * (width / 2 + 0.06), 0.5, z * (depth / 2 + 0.06)]);
+    }
+    const deck = new THREE.Group();
+    const plank = this.standard("#c9924c");
+    this.box(deck, plank, [width + 0.16, 0.025, 0.06], [0, 0, depth / 2 + 0.06]);
+    this.box(deck, plank, [width + 0.16, 0.025, 0.06], [0, 0, -depth / 2 - 0.06]);
+    this.box(deck, plank, [0.06, 0.025, depth + 0.16], [width / 2 + 0.06, 0, 0]);
+    this.box(deck, plank, [0.06, 0.025, depth + 0.16], [-width / 2 - 0.06, 0, 0]);
+    scaffold.add(deck);
+    const sparkMaterial = this.basic("#ffe79a", 0.95);
+    const sparks = Array.from({ length: 5 }, () => {
+      const spark = this.point(sparkMaterial, 0.05);
+      scaffold.add(spark);
+      return spark;
+    });
+    const doneRing = this.place(new THREE.Group(), this.rememberGeometry(new THREE.RingGeometry(0.9, 1, 32)), this.basic("#8bd6b4", 0.8), [1, 1, 1], [0, 0.04, 0]);
+    doneRing.rotation.x = -Math.PI / 2;
+    for (const group of [stakes, scaffold]) group.traverse((object) => { object.raycast = () => {}; });
+    blueprint.raycast = () => {};
+    doneRing.raycast = () => {};
+    return { blueprint, stakes, scaffold, deck, sparks, doneRing, doneMaterial: doneRing.material as THREE.MeshBasicMaterial };
+  }
+
   stripe(parent: THREE.Object3D, material: THREE.MeshBasicMaterial, width: number, from: THREE.Vector3, to: THREE.Vector3) {
     const delta = new THREE.Vector3().subVectors(to, from);
     const mesh = new THREE.Mesh(this.cube, material);

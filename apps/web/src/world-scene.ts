@@ -1,6 +1,7 @@
 import * as THREE from "three/webgpu";
 import type { Facility, Frame, NetworkEdge, RobotRole, Rover, RoverId, WorldSnapshot } from "../../../packages/contracts/src/index.ts";
 import { extraFacilitySites } from "./expansion.ts";
+import { buildLabel, buildState, raisedHeight } from "./construction.ts";
 import { LunarModels, networkColor, roverColor } from "./world-models.ts";
 
 export type MapLayer = "all" | "power" | "heat" | "surface";
@@ -19,7 +20,28 @@ export interface MapMarkers {
   asset: HTMLElement;
   incident: HTMLElement;
   rovers: Partial<Record<RoverId, HTMLElement>>;
+  /** Container the scene adds its own construction-site pins to. */
+  layer?: HTMLElement;
 }
+
+type BuildSiteVisual = {
+  center: THREE.Vector3;
+  height: number;
+  pallet: THREE.Vector3;
+  building: THREE.Group;
+  blueprint: THREE.LineSegments;
+  stakes: THREE.Group;
+  scaffold: THREE.Group;
+  deck: THREE.Group;
+  sparks: THREE.Mesh[];
+  doneRing: THREE.Mesh;
+  doneMaterial: THREE.MeshBasicMaterial;
+  drone: THREE.Group;
+  block: THREE.Mesh;
+  rotors: THREE.Mesh[];
+  pin: HTMLElement | null;
+  bubble: HTMLElement | null;
+};
 
 type FacilityVisual = {
   group: THREE.Group;
@@ -130,6 +152,8 @@ export class WorldScene {
   private facilities = new Map<string, FacilityVisual>();
   private rovers = new Map<RoverId, RoverVisual>();
   private swarm: SwarmVisual | null = null;
+  private buildSites: BuildSiteVisual[] = [];
+  private buildDepot = new THREE.Vector3();
   private routes = new Map<string, RouteVisual>();
   private recoveryWave: RecoveryWave | null = null;
   private lastIncidentStatus: string | null = null;
@@ -315,12 +339,7 @@ export class WorldScene {
     const stations = world.rovers.flatMap((rover) => (rover.station ? [rover.station] : []));
     const extras = world.simulationId.includes("-base-") ? [] : extraFacilitySites(world.gridSize, world.roads, world.facilities, stations, EXPANSION_SEED);
     assets.ground(this.worldGroup, world.gridSize, world.roads, [...world.facilities, ...extras]);
-    for (const site of extras) {
-      const group = assets.facility(site.kind);
-      group.position.set(site.x, 0, site.z);
-      group.traverse((object) => { object.raycast = () => {}; });
-      this.worldGroup.add(group);
-    }
+    this.addBuildSites(world, assets, extras);
     const heatDisk = assets.rememberGeometry(new THREE.CircleGeometry(1, 24));
     const heatRing = assets.rememberGeometry(new THREE.RingGeometry(0.94, 1, 25));
     const alertRingGeometry = assets.rememberGeometry(new THREE.RingGeometry(0.84, 1, 28));
@@ -739,6 +758,143 @@ export class WorldScene {
     }, { signal });
   }
 
+  /**
+   * Expansion sites start as bare ground with a blueprint; builder drones survey, raise and commission
+   * them one after another (see construction.ts). Display-only: the simulation never sees them.
+   */
+  private addBuildSites(world: WorldSnapshot, assets: LunarModels, extras: readonly { x: number; z: number; kind: Facility["kind"] }[]) {
+    const depot = world.facilities.find((facility) => facility.kind === "warehouse") ?? { x: world.gridSize / 2, z: world.gridSize / 2 };
+    this.buildDepot.set(depot.x, 1.6, depot.z);
+    const bounds = new THREE.Box3();
+    const size = new THREE.Vector3();
+    for (const site of extras) {
+      const building = assets.facility(site.kind);
+      building.traverse((object) => { object.raycast = () => {}; });
+      bounds.setFromObject(building).getSize(size);
+      const width = Math.min(1.9, Math.max(0.7, size.x));
+      const depth = Math.min(1.9, Math.max(0.7, size.z));
+      const height = Math.min(2.4, Math.max(0.5, size.y));
+      building.position.set(site.x, 0, site.z);
+      const kit = assets.constructionKit(width, depth, height);
+      kit.blueprint.position.x = site.x;
+      kit.blueprint.position.z = site.z;
+      kit.stakes.position.set(site.x, 0, site.z);
+      kit.scaffold.position.set(site.x, 0, site.z);
+      kit.doneRing.position.set(site.x, 0.04, site.z);
+      const { group: drone, block, rotors } = assets.builderDrone();
+      this.worldGroup.add(building, kit.blueprint, kit.stakes, kit.scaffold, kit.doneRing, drone);
+
+      let pin: HTMLElement | null = null;
+      let bubble: HTMLElement | null = null;
+      if (this.markers.layer) {
+        pin = document.createElement("span");
+        pin.className = "map-pin build-pin";
+        pin.dataset.pinText = "+";
+        pin.hidden = true;
+        pin.textContent = "+";
+        bubble = document.createElement("span");
+        bubble.className = "rover-bubble is-build";
+        pin.appendChild(bubble);
+        this.markers.layer.appendChild(pin);
+      }
+      this.buildSites.push({
+        center: new THREE.Vector3(site.x, 0, site.z),
+        height,
+        pallet: new THREE.Vector3(site.x + width / 2 + 0.45, 0.32, site.z + depth / 2 + 0.2),
+        building,
+        blueprint: kit.blueprint,
+        stakes: kit.stakes,
+        scaffold: kit.scaffold,
+        deck: kit.deck,
+        sparks: kit.sparks,
+        doneRing: kit.doneRing,
+        doneMaterial: kit.doneMaterial,
+        drone, block, rotors, pin, bubble,
+      });
+    }
+  }
+
+  private updateConstruction(simTime: number, clock: number) {
+    const motion = this.reducedMotion ? 0 : 1;
+    this.buildSites.forEach((site, index) => {
+      const state = buildState(index, simTime);
+      const { stage, local } = state;
+      const active = stage === "survey" || stage === "raise" || stage === "finish";
+      const blueprintMaterial = site.blueprint.material as THREE.LineBasicMaterial;
+      const raised = stage === "raise" ? raisedHeight(local) : 1;
+      const top = site.height * raised;
+
+      site.building.visible = stage === "raise" || stage === "finish" || stage === "built";
+      site.building.scale.y = Math.max(0.02, raised);
+
+      site.blueprint.visible = stage !== "planned" && stage !== "built" && !(stage === "finish" && local > 0.6);
+      blueprintMaterial.opacity = stage === "planned" ? 0.16
+        : stage === "survey" ? 0.35 + 0.3 * (0.5 + 0.5 * Math.sin(clock * 6 * motion))
+          : stage === "raise" ? 0.32 : 0.32 * (1 - local / 0.6);
+      site.stakes.visible = stage === "planned" || stage === "survey" || stage === "raise";
+
+      site.scaffold.visible = stage === "raise" || (stage === "finish" && local < 0.35);
+      if (site.scaffold.visible) {
+        const scaffoldTop = Math.max(0.12, top + 0.12) * (stage === "finish" ? 1 - local / 0.35 : 1);
+        site.scaffold.scale.y = Math.max(0.01, scaffoldTop);
+        site.deck.position.y = 1;
+      }
+
+      site.doneRing.visible = stage === "finish";
+      if (site.doneRing.visible) {
+        site.doneRing.scale.setScalar(0.7 + local * 1.4);
+        site.doneMaterial.opacity = 0.85 * (1 - local);
+      }
+
+      site.drone.visible = active;
+      if (!active) {
+        for (const spark of site.sparks) spark.visible = false;
+        return;
+      }
+      for (const rotor of site.rotors) rotor.rotation.y = clock * 40 * motion;
+      const hover = new THREE.Vector3(site.center.x, site.height + 0.7, site.center.z);
+      let carrying = false;
+      let welding = false;
+      if (stage === "survey") {
+        const flight = Math.min(1, local / 0.7);
+        site.drone.position.lerpVectors(this.buildDepot, hover, flight * flight * (3 - 2 * flight));
+        if (flight >= 1) {
+          const sweep = ((local - 0.7) / 0.3) * Math.PI * 2;
+          site.drone.position.x += Math.sin(sweep) * 0.35;
+          site.drone.position.z += (1 - Math.cos(sweep)) * 0.2;
+        }
+      } else if (stage === "raise") {
+        const cycle = (((state.since % 3.2) + 3.2) % 3.2) / 3.2;
+        const placeAt = new THREE.Vector3(site.center.x, top + 0.42, site.center.z);
+        if (cycle < 0.45) {
+          const t = cycle / 0.45;
+          site.drone.position.lerpVectors(site.pallet, placeAt, t * t * (3 - 2 * t));
+          site.drone.position.y += Math.sin(t * Math.PI) * 0.35;
+          carrying = true;
+        } else if (cycle < 0.6) {
+          site.drone.position.copy(placeAt);
+          carrying = cycle < 0.52;
+          welding = true;
+        } else {
+          const t = (cycle - 0.6) / 0.4;
+          site.drone.position.lerpVectors(placeAt, site.pallet, t * t * (3 - 2 * t));
+          site.drone.position.y += Math.sin(t * Math.PI) * 0.35;
+        }
+      } else {
+        site.drone.position.lerpVectors(hover, this.buildDepot, local * local * (3 - 2 * local));
+      }
+      site.drone.position.y += Math.sin(clock * 3 + index) * 0.04 * motion;
+      site.block.visible = carrying;
+      site.sparks.forEach((spark, sparkIndex) => {
+        spark.visible = welding && motion > 0 && Math.sin(clock * 37 + sparkIndex * 2.1) > 0.1;
+        if (spark.visible) {
+          const angle = clock * 9 + sparkIndex * 1.26;
+          spark.position.set(Math.cos(angle) * 0.22, 1, Math.sin(angle) * 0.22);
+        }
+      });
+    });
+  }
+
   private draw = (now: number) => {
     if (!this.drawing || !this.active || !this.width || !this.height || document.hidden) return;
     try {
@@ -779,6 +935,7 @@ export class WorldScene {
       }
       this.animateEffects(now, clock);
       this.moveSwarm(now, simTime);
+      this.updateConstruction(simTime, clock);
       this.updateMarkers();
       this.renderer.render(this.scene, this.activeCamera);
       if (this.frame) this.measure(now);
@@ -987,12 +1144,21 @@ export class WorldScene {
       const marker = this.markers.rovers[role];
       if (marker) this.marker(marker, rover === selectedRover ? undefined : rover.group.position, 0.96);
     }
+    const sinceSnapshot = THREE.MathUtils.clamp((performance.now() - this.previousFrameAt) / 1000, 0, 0.4);
+    const simTime = this.frame ? this.frame.world.simTime + sinceSnapshot * this.frame.speed : 0;
+    this.buildSites.forEach((site, index) => {
+      if (!site.pin || !site.bubble) return;
+      const label = buildLabel(buildState(index, simTime));
+      if (site.bubble.textContent !== label) site.bubble.textContent = label;
+      this.marker(site.pin, label ? site.center : undefined, site.height + 0.35);
+    });
   }
 
   private clearMarkers() {
     this.markers.asset.hidden = true;
     this.markers.incident.hidden = true;
     for (const marker of Object.values(this.markers.rovers)) marker.hidden = true;
+    for (const site of this.buildSites) if (site.pin) site.pin.hidden = true;
   }
 
   private dropWorld() {
@@ -1002,6 +1168,8 @@ export class WorldScene {
     this.assets?.dispose();
     this.worldGroup.clear();
     this.swarm = null;
+    for (const site of this.buildSites) site.pin?.remove();
+    this.buildSites = [];
     this.recoveryWave = null;
     this.facilities.clear();
     this.rovers.clear();

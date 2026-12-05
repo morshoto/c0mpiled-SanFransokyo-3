@@ -217,6 +217,9 @@ button { -webkit-tap-highlight-color: transparent; }
 .rover-bubble.is-wait::after { border-color: #e0a84f; }
 .rover-bubble.is-alert { border-color: var(--alert); color: #ffc2b5; background: #30201e; }
 .rover-bubble.is-alert::after { border-color: var(--alert); background: #30201e; }
+.build-pin { --rover-color: #e7b25d; color: #e7b25d; font-size: .6rem; padding: 2px 4px; }
+.rover-bubble.is-build { background: #2a2418; color: #f3d39c; font-weight: 550; font-variant-numeric: tabular-nums; }
+.rover-bubble.is-build::after { background: #2a2418; }
 .rover-bubble-dots { display: inline-block; width: 1.1em; text-align: left; }
 .rover-bubble-dots::after { content: "…"; animation: rover-dots 1.2s steps(4, end) infinite; }
 @keyframes rover-dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75%, 100% { content: "..."; } }
