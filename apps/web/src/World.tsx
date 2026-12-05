@@ -81,6 +81,7 @@ export function World({
   const selectedMarker = useRef<HTMLSpanElement>(null);
   const incidentMarker = useRef<HTMLSpanElement>(null);
   const roverMarkers = useRef<Partial<Record<RobotRole, HTMLElement>>>({});
+  const markerLayer = useRef<HTMLDivElement>(null);
   const shownSelection = base === 0 ? selection : baseSelection;
   const options = useRef({ active, layer, projection, autoOrbit, selection: shownSelection, mode });
 
@@ -182,6 +183,7 @@ export function World({
         asset: selectedMarker.current,
         incident: incidentMarker.current,
         rovers: roverMarkers.current,
+        layer: markerLayer.current ?? undefined,
       }, pick, setGraphics);
     } catch (error) {
       setGraphics({
@@ -237,7 +239,7 @@ export function World({
           role="region"
           aria-label="Orthographic lunar map. Use the arrow keys to pan. Click a facility or rover to select it."
         />
-        <div className="map-markers" aria-hidden="true">
+        <div className="map-markers" aria-hidden="true" ref={markerLayer}>
           <span className="map-pin asset-pin" ref={selectedMarker} hidden>
             {facility?.id ?? (shownSelection?.kind === "rover" ? roleName[shownSelection.id] : "")}
           </span>

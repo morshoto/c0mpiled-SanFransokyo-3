@@ -377,6 +377,93 @@ export class LunarModels {
     return group;
   }
 
+  /**
+   * Humanoid construction robot in a hard hat. Origin at the feet, facing +z; arms and legs hang from
+   * pivot groups at the shoulders and hips so the scene can animate walking, carrying and welding.
+   */
+  humanoid() {
+    const group = new THREE.Group();
+    const amber = this.standard("#e7b25d");
+    const joint = this.standard("#4a535b");
+    const limb = (x: number, y: number, size: BoxSize, shade: THREE.Material) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(x, y, 0);
+      this.box(pivot, shade, size, [0, -size[1] / 2, 0]);
+      group.add(pivot);
+      return pivot;
+    };
+    const legL = limb(-0.055, 0.27, [0.065, 0.25, 0.075], joint);
+    const legR = limb(0.055, 0.27, [0.065, 0.25, 0.075], joint);
+    this.box(legL, this.dark, [0.075, 0.035, 0.11], [0, -0.255, 0.015]);
+    this.box(legR, this.dark, [0.075, 0.035, 0.11], [0, -0.255, 0.015]);
+    this.box(group, joint, [0.17, 0.05, 0.1], [0, 0.285, 0]);
+    this.box(group, this.white, [0.21, 0.19, 0.13], [0, 0.4, 0]);
+    this.box(group, amber, [0.215, 0.035, 0.135], [0, 0.42, 0]);
+    this.box(group, this.teal, [0.06, 0.03, 0.01], [0, 0.46, 0.066]);
+    this.box(group, joint, [0.05, 0.03, 0.05], [0, 0.505, 0]);
+    this.box(group, this.white, [0.13, 0.11, 0.12], [0, 0.565, 0]);
+    this.box(group, this.teal, [0.105, 0.035, 0.01], [0, 0.575, 0.061]);
+    this.place(group, this.dome, amber, [0.078, 0.062, 0.078], [0, 0.62, 0]);
+    this.place(group, this.cylinder, amber, [0.19, 0.012, 0.19], [0, 0.622, 0.01]);
+    const armL = limb(-0.135, 0.475, [0.05, 0.22, 0.06], this.white);
+    const armR = limb(0.135, 0.475, [0.05, 0.22, 0.06], this.white);
+    this.box(armL, joint, [0.055, 0.04, 0.065], [0, -0.225, 0]);
+    this.box(armR, this.dark, [0.03, 0.03, 0.09], [0, -0.23, 0.03]);
+    const held = this.box(group, amber, [0.17, 0.12, 0.13], [0, 0.36, 0.17]);
+    held.visible = false;
+    group.traverse((object) => { object.raycast = () => {}; });
+    return { group, armL, armR, legL, legR, held };
+  }
+
+  /** A module being hoisted from a carrier's hands to the top of a structure. */
+  module() {
+    const mesh = new THREE.Mesh(this.cube, this.standard("#e7b25d"));
+    mesh.scale.set(0.17, 0.12, 0.13);
+    mesh.raycast = () => {};
+    return mesh;
+  }
+
+  /** Blueprint outline, scaffold and work light for a construction site of the given footprint. */
+  constructionKit(width: number, depth: number, height: number) {
+    const blueprintMaterial = this.basic("#7fd8ff", 0.55);
+    const blueprint = new THREE.LineSegments(
+      this.rememberGeometry(new THREE.EdgesGeometry(new THREE.BoxGeometry(width, height, depth))),
+      new THREE.LineBasicMaterial({ color: "#7fd8ff", transparent: true, opacity: 0.55, toneMapped: false }),
+    );
+    this.rememberMaterial(blueprint.material as THREE.Material);
+    blueprint.position.y = height / 2;
+    const stakes = new THREE.Group();
+    for (const [x, z] of [[1, 1], [-1, 1], [1, -1], [-1, -1]] as const) {
+      this.place(stakes, this.cube, blueprintMaterial, [0.04, 0.22, 0.04], [x * (width / 2 + 0.08), 0.11, z * (depth / 2 + 0.08)]);
+    }
+    const footprint = this.place(stakes, this.plane, this.basic("#7fd8ff", 0.06), [width + 0.16, depth + 0.16, 1], [0, 0.02, 0]);
+    footprint.rotation.x = -Math.PI / 2;
+    const scaffold = new THREE.Group();
+    const pole = this.standard("#9aa6ae");
+    for (const [x, z] of [[1, 1], [-1, 1], [1, -1], [-1, -1]] as const) {
+      this.place(scaffold, this.cube, pole, [0.035, 1, 0.035], [x * (width / 2 + 0.06), 0.5, z * (depth / 2 + 0.06)]);
+    }
+    const deck = new THREE.Group();
+    const plank = this.standard("#c9924c");
+    this.box(deck, plank, [width + 0.16, 0.025, 0.06], [0, 0, depth / 2 + 0.06]);
+    this.box(deck, plank, [width + 0.16, 0.025, 0.06], [0, 0, -depth / 2 - 0.06]);
+    this.box(deck, plank, [0.06, 0.025, depth + 0.16], [width / 2 + 0.06, 0, 0]);
+    this.box(deck, plank, [0.06, 0.025, depth + 0.16], [-width / 2 - 0.06, 0, 0]);
+    scaffold.add(deck);
+    const sparkMaterial = this.basic("#ffe79a", 0.95);
+    const sparks = Array.from({ length: 5 }, () => {
+      const spark = this.point(sparkMaterial, 0.05);
+      scaffold.add(spark);
+      return spark;
+    });
+    const doneRing = this.place(new THREE.Group(), this.rememberGeometry(new THREE.RingGeometry(0.9, 1, 32)), this.basic("#8bd6b4", 0.8), [1, 1, 1], [0, 0.04, 0]);
+    doneRing.rotation.x = -Math.PI / 2;
+    for (const group of [stakes, scaffold]) group.traverse((object) => { object.raycast = () => {}; });
+    blueprint.raycast = () => {};
+    doneRing.raycast = () => {};
+    return { blueprint, stakes, scaffold, deck, sparks, doneRing, doneMaterial: doneRing.material as THREE.MeshBasicMaterial };
+  }
+
   stripe(parent: THREE.Object3D, material: THREE.MeshBasicMaterial, width: number, from: THREE.Vector3, to: THREE.Vector3) {
     const delta = new THREE.Vector3().subVectors(to, from);
     const mesh = new THREE.Mesh(this.cube, material);
