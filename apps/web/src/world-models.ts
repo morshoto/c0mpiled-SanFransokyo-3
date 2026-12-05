@@ -377,24 +377,50 @@ export class LunarModels {
     return group;
   }
 
-  /** Quad-rotor builder drone with a module slung underneath. */
-  builderDrone() {
+  /**
+   * Humanoid construction robot in a hard hat. Origin at the feet, facing +z; arms and legs hang from
+   * pivot groups at the shoulders and hips so the scene can animate walking, carrying and welding.
+   */
+  humanoid() {
     const group = new THREE.Group();
     const amber = this.standard("#e7b25d");
-    this.box(group, this.white, [0.3, 0.07, 0.3], [0, 0, 0]);
-    this.box(group, amber, [0.31, 0.02, 0.1], [0, 0.045, 0]);
-    this.box(group, this.dark, [0.56, 0.025, 0.035], [0, 0.01, 0]).rotation.y = Math.PI / 4;
-    this.box(group, this.dark, [0.56, 0.025, 0.035], [0, 0.01, 0]).rotation.y = -Math.PI / 4;
-    const rotorMaterial = this.basic("#b9c6cf", 0.35);
-    const rotors: THREE.Mesh[] = [];
-    for (const [x, z] of [[0.2, 0.2], [-0.2, 0.2], [0.2, -0.2], [-0.2, -0.2]] as const) {
-      const rotor = this.place(group, this.cylinder, rotorMaterial, [0.2, 0.008, 0.2], [x, 0.035, z]);
-      rotors.push(rotor);
-    }
-    this.box(group, this.dark, [0.012, 0.16, 0.012], [0, -0.1, 0]);
-    const block = this.box(group, amber, [0.17, 0.12, 0.17], [0, -0.23, 0]);
+    const joint = this.standard("#4a535b");
+    const limb = (x: number, y: number, size: BoxSize, shade: THREE.Material) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(x, y, 0);
+      this.box(pivot, shade, size, [0, -size[1] / 2, 0]);
+      group.add(pivot);
+      return pivot;
+    };
+    const legL = limb(-0.055, 0.27, [0.065, 0.25, 0.075], joint);
+    const legR = limb(0.055, 0.27, [0.065, 0.25, 0.075], joint);
+    this.box(legL, this.dark, [0.075, 0.035, 0.11], [0, -0.255, 0.015]);
+    this.box(legR, this.dark, [0.075, 0.035, 0.11], [0, -0.255, 0.015]);
+    this.box(group, joint, [0.17, 0.05, 0.1], [0, 0.285, 0]);
+    this.box(group, this.white, [0.21, 0.19, 0.13], [0, 0.4, 0]);
+    this.box(group, amber, [0.215, 0.035, 0.135], [0, 0.42, 0]);
+    this.box(group, this.teal, [0.06, 0.03, 0.01], [0, 0.46, 0.066]);
+    this.box(group, joint, [0.05, 0.03, 0.05], [0, 0.505, 0]);
+    this.box(group, this.white, [0.13, 0.11, 0.12], [0, 0.565, 0]);
+    this.box(group, this.teal, [0.105, 0.035, 0.01], [0, 0.575, 0.061]);
+    this.place(group, this.dome, amber, [0.078, 0.062, 0.078], [0, 0.62, 0]);
+    this.place(group, this.cylinder, amber, [0.19, 0.012, 0.19], [0, 0.622, 0.01]);
+    const armL = limb(-0.135, 0.475, [0.05, 0.22, 0.06], this.white);
+    const armR = limb(0.135, 0.475, [0.05, 0.22, 0.06], this.white);
+    this.box(armL, joint, [0.055, 0.04, 0.065], [0, -0.225, 0]);
+    this.box(armR, this.dark, [0.03, 0.03, 0.09], [0, -0.23, 0.03]);
+    const held = this.box(group, amber, [0.17, 0.12, 0.13], [0, 0.36, 0.17]);
+    held.visible = false;
     group.traverse((object) => { object.raycast = () => {}; });
-    return { group, block, rotors };
+    return { group, armL, armR, legL, legR, held };
+  }
+
+  /** A module being hoisted from a carrier's hands to the top of a structure. */
+  module() {
+    const mesh = new THREE.Mesh(this.cube, this.standard("#e7b25d"));
+    mesh.scale.set(0.17, 0.12, 0.13);
+    mesh.raycast = () => {};
+    return mesh;
   }
 
   /** Blueprint outline, scaffold and work light for a construction site of the given footprint. */

@@ -24,6 +24,8 @@ export interface MapMarkers {
   layer?: HTMLElement;
 }
 
+type Humanoid = ReturnType<LunarModels["humanoid"]>;
+
 type BuildSiteVisual = {
   center: THREE.Vector3;
   height: number;
@@ -36,9 +38,13 @@ type BuildSiteVisual = {
   sparks: THREE.Mesh[];
   doneRing: THREE.Mesh;
   doneMaterial: THREE.MeshBasicMaterial;
-  drone: THREE.Group;
-  block: THREE.Mesh;
-  rotors: THREE.Mesh[];
+  halfDepth: number;
+  drop: THREE.Vector3;
+  deckSpot: THREE.Vector3;
+  walkFrom: THREE.Vector3;
+  carrier: Humanoid;
+  builder: Humanoid;
+  lift: THREE.Mesh;
   pin: HTMLElement | null;
   bubble: HTMLElement | null;
 };
@@ -153,7 +159,6 @@ export class WorldScene {
   private rovers = new Map<RoverId, RoverVisual>();
   private swarm: SwarmVisual | null = null;
   private buildSites: BuildSiteVisual[] = [];
-  private buildDepot = new THREE.Vector3();
   private routes = new Map<string, RouteVisual>();
   private recoveryWave: RecoveryWave | null = null;
   private lastIncidentStatus: string | null = null;
@@ -759,12 +764,12 @@ export class WorldScene {
   }
 
   /**
-   * Expansion sites start as bare ground with a blueprint; builder drones survey, raise and commission
-   * them one after another (see construction.ts). Display-only: the simulation never sees them.
+   * Expansion sites start as bare ground with stakes; a pair of humanoid construction robots surveys,
+   * raises and commissions them one after another (see construction.ts). The carrier walks modules from
+   * a pallet and hoists them up; the builder rides the scaffold deck and welds them in. Display-only: the
+   * simulation never sees these sites.
    */
-  private addBuildSites(world: WorldSnapshot, assets: LunarModels, extras: readonly { x: number; z: number; kind: Facility["kind"] }[]) {
-    const depot = world.facilities.find((facility) => facility.kind === "warehouse") ?? { x: world.gridSize / 2, z: world.gridSize / 2 };
-    this.buildDepot.set(depot.x, 1.6, depot.z);
+  private addBuildSites(_world: WorldSnapshot, assets: LunarModels, extras: readonly { x: number; z: number; kind: Facility["kind"] }[]) {
     const bounds = new THREE.Box3();
     const size = new THREE.Vector3();
     for (const site of extras) {
@@ -781,8 +786,16 @@ export class WorldScene {
       kit.stakes.position.set(site.x, 0, site.z);
       kit.scaffold.position.set(site.x, 0, site.z);
       kit.doneRing.position.set(site.x, 0.04, site.z);
-      const { group: drone, block, rotors } = assets.builderDrone();
-      this.worldGroup.add(building, kit.blueprint, kit.stakes, kit.scaffold, kit.doneRing, drone);
+      const pallet = new THREE.Vector3(site.x + width / 2 + 0.55, 0, site.z + depth / 2 + 0.3);
+      for (const [dx, dy, dz] of [[0, 0.06, 0], [0.18, 0.06, 0.02], [0.08, 0.18, 0.01]] as const) {
+        const stock = assets.module();
+        stock.position.set(pallet.x + dx + 0.12, dy, pallet.z + dz);
+        kit.stakes.attach(stock);
+      }
+      const carrier = assets.humanoid();
+      const builder = assets.humanoid();
+      const lift = assets.module();
+      this.worldGroup.add(building, kit.blueprint, kit.stakes, kit.scaffold, kit.doneRing, carrier.group, builder.group, lift);
 
       let pin: HTMLElement | null = null;
       let bubble: HTMLElement | null = null;
@@ -800,7 +813,7 @@ export class WorldScene {
       this.buildSites.push({
         center: new THREE.Vector3(site.x, 0, site.z),
         height,
-        pallet: new THREE.Vector3(site.x + width / 2 + 0.45, 0.32, site.z + depth / 2 + 0.2),
+        pallet,
         building,
         blueprint: kit.blueprint,
         stakes: kit.stakes,
@@ -809,13 +822,42 @@ export class WorldScene {
         sparks: kit.sparks,
         doneRing: kit.doneRing,
         doneMaterial: kit.doneMaterial,
-        drone, block, rotors, pin, bubble,
+        halfDepth: depth / 2,
+        drop: new THREE.Vector3(site.x + width * 0.22, 0, site.z + depth / 2 + 0.34),
+        deckSpot: new THREE.Vector3(site.x - width * 0.12, 0, site.z + depth / 2 + 0.06),
+        walkFrom: new THREE.Vector3(site.x + width / 2 + 2.4, 0, site.z + depth / 2 + 1.7),
+        carrier, builder, lift, pin, bubble,
       });
     }
   }
 
+  /** Walk (or stand) a humanoid from one point to another; returns true while it is moving. */
+  private stride(robot: Humanoid, from: THREE.Vector3, to: THREE.Vector3, t: number, clock: number, carrying: boolean, motion: number) {
+    const clamped = THREE.MathUtils.clamp(t, 0, 1);
+    robot.group.position.lerpVectors(from, to, clamped);
+    const moving = clamped > 0 && clamped < 1 && from.distanceToSquared(to) > 1e-4;
+    if (moving) robot.group.rotation.y = Math.atan2(to.x - from.x, to.z - from.z);
+    const swing = moving ? Math.sin(clock * 11) * 0.6 * motion : 0;
+    robot.legL.rotation.x = swing;
+    robot.legR.rotation.x = -swing;
+    robot.armL.rotation.x = carrying ? -1.15 : -swing * 0.8;
+    robot.armR.rotation.x = carrying ? -1.15 : swing * 0.8;
+    robot.group.position.y += moving ? Math.abs(Math.sin(clock * 11)) * 0.015 * motion : 0;
+    robot.armR.rotation.z = 0;
+    robot.held.visible = carrying;
+    return moving;
+  }
+
+  private face(robot: Humanoid, target: THREE.Vector3) {
+    robot.group.rotation.y = Math.atan2(target.x - robot.group.position.x, target.z - robot.group.position.z);
+  }
+
   private updateConstruction(simTime: number, clock: number) {
     const motion = this.reducedMotion ? 0 : 1;
+    const ease = (t: number) => {
+      const c = THREE.MathUtils.clamp(t, 0, 1);
+      return c * c * (3 - 2 * c);
+    };
     this.buildSites.forEach((site, index) => {
       const state = buildState(index, simTime);
       const { stage, local } = state;
@@ -828,14 +870,14 @@ export class WorldScene {
       site.building.scale.y = Math.max(0.02, raised);
 
       site.blueprint.visible = stage !== "planned" && stage !== "built" && !(stage === "finish" && local > 0.6);
-      blueprintMaterial.opacity = stage === "planned" ? 0.16
-        : stage === "survey" ? 0.35 + 0.3 * (0.5 + 0.5 * Math.sin(clock * 6 * motion))
-          : stage === "raise" ? 0.32 : 0.32 * (1 - local / 0.6);
+      blueprintMaterial.opacity = stage === "survey" ? 0.35 + 0.3 * (0.5 + 0.5 * Math.sin(clock * 6 * motion))
+        : stage === "raise" ? 0.32 : 0.32 * (1 - local / 0.6);
       site.stakes.visible = stage === "planned" || stage === "survey" || stage === "raise";
 
       site.scaffold.visible = stage === "raise" || (stage === "finish" && local < 0.35);
+      const scaffoldTop = stage === "raise" ? Math.max(0.12, top + 0.12)
+        : stage === "finish" ? (site.height + 0.12) * Math.max(0, 1 - local / 0.35) : 0;
       if (site.scaffold.visible) {
-        const scaffoldTop = Math.max(0.12, top + 0.12) * (stage === "finish" ? 1 - local / 0.35 : 1);
         site.scaffold.scale.y = Math.max(0.01, scaffoldTop);
         site.deck.position.y = 1;
       }
@@ -846,50 +888,84 @@ export class WorldScene {
         site.doneMaterial.opacity = 0.85 * (1 - local);
       }
 
-      site.drone.visible = active;
+      site.carrier.group.visible = active;
+      site.builder.group.visible = active;
+      site.lift.visible = false;
+      let welding = false;
       if (!active) {
         for (const spark of site.sparks) spark.visible = false;
         return;
       }
-      for (const rotor of site.rotors) rotor.rotation.y = clock * 40 * motion;
-      const hover = new THREE.Vector3(site.center.x, site.height + 0.7, site.center.z);
-      let carrying = false;
-      let welding = false;
+
+      const lookAt = new THREE.Vector3(site.center.x, 0, site.center.z);
       if (stage === "survey") {
-        const flight = Math.min(1, local / 0.7);
-        site.drone.position.lerpVectors(this.buildDepot, hover, flight * flight * (3 - 2 * flight));
-        if (flight >= 1) {
-          const sweep = ((local - 0.7) / 0.3) * Math.PI * 2;
-          site.drone.position.x += Math.sin(sweep) * 0.35;
-          site.drone.position.z += (1 - Math.cos(sweep)) * 0.2;
+        // Both walk in from the road side; the carrier then points out the footprint.
+        this.stride(site.carrier, site.walkFrom, site.drop, local / 0.6, clock, false, motion);
+        this.stride(site.builder, site.walkFrom, site.deckSpot, (local - 0.08) / 0.6, clock, false, motion);
+        if (local >= 0.6) {
+          this.face(site.carrier, lookAt);
+          this.face(site.builder, lookAt);
+          site.carrier.armR.rotation.x = -1.5 - 0.25 * Math.sin(clock * 3) * motion;
+          site.carrier.armR.rotation.z = 0.25 * Math.sin(clock * 1.7) * motion;
         }
       } else if (stage === "raise") {
-        const cycle = (((state.since % 3.2) + 3.2) % 3.2) / 3.2;
-        const placeAt = new THREE.Vector3(site.center.x, top + 0.42, site.center.z);
-        if (cycle < 0.45) {
-          const t = cycle / 0.45;
-          site.drone.position.lerpVectors(site.pallet, placeAt, t * t * (3 - 2 * t));
-          site.drone.position.y += Math.sin(t * Math.PI) * 0.35;
-          carrying = true;
+        const cycle = (((state.since % 3.4) + 3.4) % 3.4) / 3.4;
+        const placeAt = new THREE.Vector3(site.center.x, Math.max(0.06, top - 0.04), site.center.z + site.halfDepth - 0.14);
+        site.carrier.armR.rotation.z = 0;
+        if (cycle < 0.36) {
+          this.stride(site.carrier, site.pallet, site.drop, ease(cycle / 0.36), clock, true, motion);
         } else if (cycle < 0.6) {
-          site.drone.position.copy(placeAt);
-          carrying = cycle < 0.52;
-          welding = true;
+          // Hoist: arms sweep overhead and the module rises to the builder on the deck.
+          this.stride(site.carrier, site.drop, site.drop, 1, clock, false, motion);
+          this.face(site.carrier, lookAt);
+          const hoist = ease((cycle - 0.36) / 0.12);
+          site.carrier.armL.rotation.x = site.carrier.armR.rotation.x = -1.15 - 1.75 * hoist;
+          site.carrier.held.visible = hoist < 0.5;
+          if (hoist >= 0.5) {
+            const rise = ease((cycle - 0.42) / 0.18);
+            const hands = new THREE.Vector3(site.drop.x, 0.66, site.drop.z);
+            site.lift.position.lerpVectors(hands, placeAt, rise);
+            site.lift.position.y += Math.sin(rise * Math.PI) * 0.25;
+            site.lift.visible = rise < 1;
+          }
         } else {
-          const t = (cycle - 0.6) / 0.4;
-          site.drone.position.lerpVectors(placeAt, site.pallet, t * t * (3 - 2 * t));
-          site.drone.position.y += Math.sin(t * Math.PI) * 0.35;
+          this.stride(site.carrier, site.drop, site.pallet, ease((cycle - 0.6) / 0.36), clock, false, motion);
+        }
+
+        const deck = site.deckSpot.clone();
+        deck.y = scaffoldTop;
+        this.stride(site.builder, deck, deck, 1, clock, false, motion);
+        this.face(site.builder, lookAt);
+        if (cycle >= 0.5 && cycle < 0.62) {
+          site.builder.armL.rotation.x = site.builder.armR.rotation.x = -1.6;
+        } else if (cycle >= 0.62 && cycle < 0.9) {
+          welding = true;
+          site.builder.armL.rotation.x = -0.9;
+          site.builder.armR.rotation.x = -1.25 + 0.12 * Math.sin(clock * 14) * motion;
         }
       } else {
-        site.drone.position.lerpVectors(hover, this.buildDepot, local * local * (3 - 2 * local));
+        // Ride the scaffold deck down, then both walk back out to the road.
+        const deck = site.deckSpot.clone();
+        deck.y = scaffoldTop;
+        if (local < 0.35) {
+          this.stride(site.builder, deck, deck, 1, clock, false, motion);
+          this.stride(site.carrier, site.drop, site.drop, 1, clock, false, motion);
+          this.face(site.builder, lookAt);
+          this.face(site.carrier, lookAt);
+        } else {
+          const t = (local - 0.35) / 0.6;
+          this.stride(site.builder, site.deckSpot, site.walkFrom, t, clock, false, motion);
+          this.stride(site.carrier, site.drop, site.walkFrom, t - 0.06, clock, false, motion);
+        }
+        site.carrier.armR.rotation.z = 0;
       }
-      site.drone.position.y += Math.sin(clock * 3 + index) * 0.04 * motion;
-      site.block.visible = carrying;
+
       site.sparks.forEach((spark, sparkIndex) => {
         spark.visible = welding && motion > 0 && Math.sin(clock * 37 + sparkIndex * 2.1) > 0.1;
         if (spark.visible) {
           const angle = clock * 9 + sparkIndex * 1.26;
-          spark.position.set(Math.cos(angle) * 0.22, 1, Math.sin(angle) * 0.22);
+          const level = scaffoldTop > 0 ? Math.max(0.02, top - 0.02) / scaffoldTop : 1;
+          spark.position.set(site.deckSpot.x - site.center.x + Math.cos(angle) * 0.07, level, site.halfDepth - 0.16 + Math.sin(angle) * 0.05);
         }
       });
     });
