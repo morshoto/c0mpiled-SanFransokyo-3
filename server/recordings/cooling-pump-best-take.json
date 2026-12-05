@@ -1,0 +1,217 @@
+{
+  "recording_id": "rec-cooling-pump-best-take-001",
+  "scenario_id": "cooling_pump_failure",
+  "recorded_at": "2026-12-05T04:00:00.000Z",
+  "source_mode": "LIVE",
+  "triage": {
+    "result": {
+      "urgency": "CRITICAL",
+      "probable_cause": "COOLING_LOOP",
+      "field_diagnosis_required": true,
+      "summary": "Compute Block A thermal gradient climbing rapidly (+2.1°C/s) with GPU throttling and revenue dip; probable radiator cooling pump seizure."
+    },
+    "thoughts": [
+      {
+        "agent": "PLANNER",
+        "message": "Anomaly detected on Compute Block A: GPU throughput dropping as core temperature crosses throttle band. Classifying CRITICAL / COOLING_LOOP and authorizing immediate field pre-diagnosis.",
+        "delayMs": 250
+      }
+    ]
+  },
+  "diagnosis": {
+    "result": {
+      "thermal_report": "Cooling Pump B stator locked with zero coolant flow on Loop 2. Full pump swap required after electrical lockout.",
+      "grid_report": "Sub-circuit A carrying active compute load; breaker isolation ready. Lunar battery reserve healthy at 76%.",
+      "failed_component": "cooling_pump_b",
+      "requires_power_isolation": true,
+      "measured_temp_c": 82.4,
+      "measured_battery_reserve_pct": 76
+    },
+    "thoughts": [
+      {
+        "agent": "THERMAL",
+        "message": "Arrived at Compute Block A manifold. Pump B impeller is seized solid — zero flow on secondary radiator loop. Need electrical isolation before swapping unit.",
+        "delayMs": 300
+      },
+      {
+        "agent": "GRID",
+        "message": "Sub-circuit A bus telemetry verified. Lockout relay armed for safe isolation; solar array nominal at 1200 kW and battery bank at 76%.",
+        "delayMs": 300
+      }
+    ]
+  },
+  "revisions": [
+    {
+      "version": 1,
+      "plan": {
+        "rationale": "Parallelize sub-circuit isolation (GRID) and spare pump logistics (CARGO), perform THERMAL replacement, re-energize compute block, and clear with INSPECTOR.",
+        "steps": [
+          {
+            "step_id": "step_1_isolate",
+            "assigned_agent": "GRID",
+            "action_type": "ISOLATE_SUBCIRCUIT",
+            "target_building": "compute_block_a",
+            "params": { "circuit": "compute_sub_a" },
+            "depends_on": [],
+            "safety_preconditions": []
+          },
+          {
+            "step_id": "step_2_dispatch_pump",
+            "assigned_agent": "CARGO",
+            "action_type": "DISPATCH_SPARE_PART",
+            "target_building": "compute_block_a",
+            "params": { "part_type": "cooling_pump", "source_building": "warehouse" },
+            "depends_on": [],
+            "safety_preconditions": []
+          },
+          {
+            "step_id": "step_3_replace_pump",
+            "assigned_agent": "THERMAL",
+            "action_type": "REPLACE_COOLING_PUMP",
+            "target_building": "compute_block_a",
+            "params": { "pump_slot": "pump_b" },
+            "depends_on": ["step_1_isolate", "step_2_dispatch_pump"],
+            "safety_preconditions": [
+              { "type": "POWER_ISOLATED", "target_building": "compute_block_a", "expected": true },
+              { "type": "SPARE_PART_DELIVERED", "target_building": "compute_block_a", "part_type": "cooling_pump" }
+            ]
+          },
+          {
+            "step_id": "step_4_full_reenergize",
+            "assigned_agent": "GRID",
+            "action_type": "FULL_REENERGIZE",
+            "target_building": "compute_block_a",
+            "params": { "target_pct": 100 },
+            "depends_on": ["step_3_replace_pump"],
+            "safety_preconditions": [
+              { "type": "PUMP_STATUS", "target_building": "compute_block_a", "expected": "NOMINAL" }
+            ]
+          },
+          {
+            "step_id": "step_5_inspect",
+            "assigned_agent": "INSPECTOR",
+            "action_type": "VERIFY_THERMAL_AND_VOLTAGE",
+            "target_building": "compute_block_a",
+            "params": {},
+            "depends_on": ["step_4_full_reenergize"],
+            "safety_preconditions": []
+          }
+        ],
+        "thoughts": [
+          {
+            "agent": "PLANNER",
+            "message": "Synthesized Runbook v1 DAG: parallel GRID isolation + CARGO pump transport -> THERMAL replacement -> immediate power restore -> INSPECTOR sign-off. Launching Twin Sandbox test.",
+            "delayMs": 350
+          }
+        ]
+      },
+      "review": {
+        "decision": {
+          "status": "REJECTED",
+          "reviewer_comment": "REJECTED v1: Twin Sandbox exposed an inrush power surge tripping warehouse and radiator_bank breakers. Missing CHECK_BATTERY_RESERVE and STAGED_REENERGIZE.",
+          "missing_checks": [
+            "Missing battery reserve verification (CHECK_BATTERY_RESERVE)",
+            "Must use staged load-limited re-energization (STAGED_REENERGIZE) instead of FULL_REENERGIZE"
+          ]
+        },
+        "thoughts": [
+          {
+            "agent": "REVIEWER",
+            "message": "Audit REJECTED Runbook v1! Twin Sandbox showed FULL_REENERGIZE causes a 1,664 kW inrush spike that blacks out adjacent buildings, and battery reserve was never verified. Sending back to PLANNER.",
+            "delayMs": 400
+          }
+        ]
+      }
+    },
+    {
+      "version": 2,
+      "plan": {
+        "rationale": "Incorporated Reviewer findings: verify minimum 25% lunar battery reserve and ramp Compute Block A via STAGED_REENERGIZE (40% -> 75% -> 100%) before Inspector verification.",
+        "steps": [
+          {
+            "step_id": "step_1_isolate",
+            "assigned_agent": "GRID",
+            "action_type": "ISOLATE_SUBCIRCUIT",
+            "target_building": "compute_block_a",
+            "params": { "circuit": "compute_sub_a" },
+            "depends_on": [],
+            "safety_preconditions": []
+          },
+          {
+            "step_id": "step_2_dispatch_pump",
+            "assigned_agent": "CARGO",
+            "action_type": "DISPATCH_SPARE_PART",
+            "target_building": "compute_block_a",
+            "params": { "part_type": "cooling_pump", "source_building": "warehouse" },
+            "depends_on": [],
+            "safety_preconditions": []
+          },
+          {
+            "step_id": "step_3_replace_pump",
+            "assigned_agent": "THERMAL",
+            "action_type": "REPLACE_COOLING_PUMP",
+            "target_building": "compute_block_a",
+            "params": { "pump_slot": "pump_b" },
+            "depends_on": ["step_1_isolate", "step_2_dispatch_pump"],
+            "safety_preconditions": [
+              { "type": "POWER_ISOLATED", "target_building": "compute_block_a", "expected": true },
+              { "type": "SPARE_PART_DELIVERED", "target_building": "compute_block_a", "part_type": "cooling_pump" }
+            ]
+          },
+          {
+            "step_id": "step_4_check_battery",
+            "assigned_agent": "GRID",
+            "action_type": "CHECK_BATTERY_RESERVE",
+            "target_building": "solar_array",
+            "params": { "min_pct": 25 },
+            "depends_on": ["step_3_replace_pump"],
+            "safety_preconditions": [
+              { "type": "BATTERY_RESERVE_MIN_PCT", "min_pct": 25 }
+            ]
+          },
+          {
+            "step_id": "step_5_staged_reenergize",
+            "assigned_agent": "GRID",
+            "action_type": "STAGED_REENERGIZE",
+            "target_building": "compute_block_a",
+            "params": { "stages_pct": [40, 75, 100] },
+            "depends_on": ["step_4_check_battery"],
+            "safety_preconditions": [
+              { "type": "PUMP_STATUS", "target_building": "compute_block_a", "expected": "NOMINAL" }
+            ]
+          },
+          {
+            "step_id": "step_6_inspect",
+            "assigned_agent": "INSPECTOR",
+            "action_type": "VERIFY_THERMAL_AND_VOLTAGE",
+            "target_building": "compute_block_a",
+            "params": {},
+            "depends_on": ["step_5_staged_reenergize"],
+            "safety_preconditions": []
+          }
+        ],
+        "thoughts": [
+          {
+            "agent": "PLANNER",
+            "message": "Produced Runbook v2 addressing all Reviewer findings: inserted CHECK_BATTERY_RESERVE (>=25%) and replaced FULL_REENERGIZE with STAGED_REENERGIZE [40%, 75%, 100%]. Re-running Twin Sandbox.",
+            "delayMs": 350
+          }
+        ]
+      },
+      "review": {
+        "decision": {
+          "status": "APPROVED",
+          "reviewer_comment": "APPROVED v2: Twin Sandbox confirmed zero blackouts, safe power envelope, verified electrical interlocks, and steady cooldown to nominal operating range.",
+          "missing_checks": []
+        },
+        "thoughts": [
+          {
+            "agent": "REVIEWER",
+            "message": "Audit APPROVED Runbook v2! Zero grid blackouts in Twin Sandbox, battery reserve confirmed, and thermal curve drops cleanly into safe band. Signing SHA-256 approval hash for Production Executor.",
+            "delayMs": 350
+          }
+        ]
+      }
+    }
+  ]
+}
