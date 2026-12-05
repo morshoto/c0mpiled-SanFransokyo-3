@@ -6,6 +6,8 @@ import {
   type FactoryEvent,
   type FactoryEventType,
   type IncidentRecord,
+  type MidExecutionFaultRecord,
+  type MidExecutionFaultType,
   type PipelineStage,
   type Runbook,
   type WorldState,
@@ -26,6 +28,7 @@ import {
   cloneWorldState,
   createInitialWorldState,
   defaultIncidentRegistry,
+  injectMidExecutionFault,
   stepWorld,
   type IncidentRegistry,
 } from "../sim/index.js";
@@ -93,6 +96,7 @@ export class OrbitFoundryOrchestrator {
   private recorderAdapter: SessionRecorderAdapter;
   private pipeline: SoftwareFactoryPipeline;
   private processingIncident = false;
+  private replanningInProgress = false;
 
   constructor(options: OrbitFoundryOrchestratorOptions = {}) {
     this.mode = options.initialMode ?? "RULES";
@@ -206,6 +210,7 @@ export class OrbitFoundryOrchestrator {
     this.world = createInitialWorldState();
     this.paused = false;
     this.processingIncident = false;
+    this.replanningInProgress = false;
     this.pipeline.reset();
     this.recorderAdapter.resetRecording();
     this.eventBuffer.length = 0;
@@ -222,6 +227,27 @@ export class OrbitFoundryOrchestrator {
     this.world = stepWorld(this.world, this.world.tickDurationSec);
     // 3. Check cooling recovery / automatic incident resolution
     this.world = this.pipeline.evaluatePostStep(this.world);
+
+    // 4. Trigger autonomous adaptive replanning if an execution anomaly occurred
+    if (
+      this.pipeline.hasPendingAnomaly() &&
+      !this.replanningInProgress &&
+      !this.processingIncident
+    ) {
+      const reason = this.pipeline.getPendingAnomaly()!;
+      this.replanningInProgress = true;
+      void this.pipeline
+        .triggerAdaptiveReplan(this.world, reason)
+        .then((res) => {
+          this.world = res.world;
+        })
+        .catch(() => {
+          // Max replans or failure already reflected on pipeline/agent status
+        })
+        .finally(() => {
+          this.replanningInProgress = false;
+        });
+    }
 
     this.emit("world.tick", {
       tick: this.world.tick,
@@ -263,6 +289,40 @@ export class OrbitFoundryOrchestrator {
       return incident;
     } finally {
       this.processingIncident = false;
+    }
+  }
+
+  async triggerMidExecutionChaos(faultType: MidExecutionFaultType): Promise<{
+    fault: MidExecutionFaultRecord;
+    approvedRunbook: Runbook;
+  }> {
+    if (this.processingIncident || this.replanningInProgress) {
+      throw new Error("Factory is currently busy processing an incident or replanning");
+    }
+    if (this.pipeline.getStage() !== "EXECUTING") {
+      throw new Error(
+        `Mid-execution chaos requires EXECUTING stage (current: ${this.pipeline.getStage()})`
+      );
+    }
+
+    this.replanningInProgress = true;
+    try {
+      const { world: faulted, fault } = injectMidExecutionFault(
+        this.world,
+        faultType
+      );
+      this.world = faulted;
+      const result = await this.pipeline.triggerAdaptiveReplan(
+        this.world,
+        fault.summary
+      );
+      this.world = result.world;
+      return {
+        fault,
+        approvedRunbook: result.approvedRunbook,
+      };
+    } finally {
+      this.replanningInProgress = false;
     }
   }
 

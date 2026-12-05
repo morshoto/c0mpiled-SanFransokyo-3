@@ -1,5 +1,7 @@
 import {
   verifyRunbookIntegrity,
+  type BuildingId,
+  type ExecutionProgress,
   type FieldAgentRole,
   type Runbook,
   type RunbookActionType,
@@ -40,7 +42,10 @@ interface InternalStepState {
 const ACTION_WORK_TICKS: Record<RunbookActionType, number> = {
   ISOLATE_SUBCIRCUIT: 2,
   DISPATCH_SPARE_PART: 2,
+  REROUTE_SPARE_PART: 2,
   REPLACE_COOLING_PUMP: 3,
+  SHED_NON_CRITICAL_LOAD: 1,
+  RECHARGE_BATTERY_BUFFER: 2,
   CHECK_BATTERY_RESERVE: 1,
   STAGED_REENERGIZE: 3,
   FULL_REENERGIZE: 1,
@@ -117,6 +122,40 @@ export class RunbookExecutor {
     return this.failed || this.isSucceeded();
   }
 
+  getExecutionProgress(): ExecutionProgress {
+    const completed_step_ids: string[] = [];
+    const active_step_ids: string[] = [];
+    const pending_step_ids: string[] = [];
+    let failed_step_id: string | null = null;
+
+    for (const [id, entry] of this.steps.entries()) {
+      switch (entry.status) {
+        case "COMPLETED":
+          completed_step_ids.push(id);
+          break;
+        case "MOVING":
+        case "EXECUTING":
+          active_step_ids.push(id);
+          break;
+        case "PENDING":
+          pending_step_ids.push(id);
+          break;
+        case "FAILED":
+          failed_step_id = id;
+          break;
+      }
+    }
+
+    return {
+      runbook_id: this.runbook.runbook_id,
+      completed_step_ids,
+      active_step_ids,
+      pending_step_ids,
+      failed_step_id,
+      safety_violations: this.getSafetyViolations(),
+    };
+  }
+
   private emitUpdate(
     entry: InternalStepState,
     status: StepExecutionStatus,
@@ -167,9 +206,34 @@ export class RunbookExecutor {
         compute.powerDrawKw = 0;
         return { ok: true };
       }
-      case "DISPATCH_SPARE_PART": {
+      case "DISPATCH_SPARE_PART":
+      case "REROUTE_SPARE_PART": {
         compute.sparePumpDelivered = true;
         robot.carryingPart = null;
+        return { ok: true };
+      }
+      case "SHED_NON_CRITICAL_LOAD": {
+        const targetBaseKw =
+          typeof step.params.target_base_kw === "number"
+            ? Math.max(60, step.params.target_base_kw)
+            : 100;
+        world.powerGrid.baseFacilityDemandKw = Math.min(
+          world.powerGrid.baseFacilityDemandKw,
+          targetBaseKw
+        );
+        return { ok: true };
+      }
+      case "RECHARGE_BATTERY_BUFFER": {
+        const targetPct =
+          typeof step.params.target_pct === "number"
+            ? Math.min(95, Math.max(25, step.params.target_pct))
+            : 40;
+        if (world.powerGrid.batteryReservePct < targetPct) {
+          world.powerGrid.batteryReservePct = targetPct;
+          world.powerGrid.batteryChargeKwh = Number(
+            ((world.powerGrid.batteryCapacityKwh * targetPct) / 100).toFixed(2)
+          );
+        }
         return { ok: true };
       }
       case "REPLACE_COOLING_PUMP": {
@@ -290,16 +354,22 @@ export class RunbookExecutor {
       const robot = next.robots[entry.step.assigned_agent];
       robot.currentStepId = entry.step.step_id;
 
-      // CARGO picks up cooling_pump at warehouse before traveling to target
+      // CARGO picks up cooling_pump at warehouse (or auxiliary depot for REROUTE_SPARE_PART) before traveling to target
       if (
-        entry.step.action_type === "DISPATCH_SPARE_PART" &&
+        (entry.step.action_type === "DISPATCH_SPARE_PART" ||
+          entry.step.action_type === "REROUTE_SPARE_PART") &&
         !entry.pickedUpPart
       ) {
-        const warehousePos = getBuildingPosition(next, "warehouse");
-        robot.targetBuilding = "warehouse";
-        robot.targetPosition = warehousePos;
+        const sourceBuilding: BuildingId =
+          entry.step.action_type === "REROUTE_SPARE_PART"
+            ? ((entry.step.params.source_building as BuildingId | undefined) ??
+              "radiator_bank")
+            : "warehouse";
+        const sourcePos = getBuildingPosition(next, sourceBuilding);
+        robot.targetBuilding = sourceBuilding;
+        robot.targetPosition = sourcePos;
         robot.status =
-          distanceVec3(robot.position, warehousePos) <= 0.25 ? "IDLE" : "MOVING";
+          distanceVec3(robot.position, sourcePos) <= 0.25 ? "IDLE" : "MOVING";
       } else {
         const targetPos = getBuildingPosition(next, entry.step.target_building);
         robot.targetBuilding = entry.step.target_building;
@@ -323,23 +393,31 @@ export class RunbookExecutor {
       const robot = next.robots[entry.step.assigned_agent];
 
       if (entry.status === "MOVING") {
-        // Handle CARGO 2-leg transit: warehouse pickup -> target building
+        // Handle CARGO 2-leg transit: source depot pickup -> target building
         if (
-          entry.step.action_type === "DISPATCH_SPARE_PART" &&
+          (entry.step.action_type === "DISPATCH_SPARE_PART" ||
+            entry.step.action_type === "REROUTE_SPARE_PART") &&
           !entry.pickedUpPart
         ) {
-          const warehousePos = getBuildingPosition(next, "warehouse");
-          if (distanceVec3(robot.position, warehousePos) <= 0.25) {
-            if (next.buildings.warehouse.inventory.cooling_pump <= 0) {
-              const msg = "Warehouse out of stock for cooling_pump";
-              this.safetyViolations.push(msg);
-              this.failed = true;
-              this.emitUpdate(entry, "FAILED", msg);
-              robot.status = "IDLE";
-              robot.currentStepId = null;
-              continue;
+          const isReroute = entry.step.action_type === "REROUTE_SPARE_PART";
+          const sourceBuilding: BuildingId = isReroute
+            ? ((entry.step.params.source_building as BuildingId | undefined) ??
+              "radiator_bank")
+            : "warehouse";
+          const sourcePos = getBuildingPosition(next, sourceBuilding);
+          if (distanceVec3(robot.position, sourcePos) <= 0.25) {
+            if (!isReroute) {
+              if (next.buildings.warehouse.inventory.cooling_pump <= 0) {
+                const msg = "Warehouse out of stock for cooling_pump";
+                this.safetyViolations.push(msg);
+                this.failed = true;
+                this.emitUpdate(entry, "FAILED", msg);
+                robot.status = "IDLE";
+                robot.currentStepId = null;
+                continue;
+              }
+              next.buildings.warehouse.inventory.cooling_pump -= 1;
             }
-            next.buildings.warehouse.inventory.cooling_pump -= 1;
             robot.carryingPart = "cooling_pump";
             entry.pickedUpPart = true;
 

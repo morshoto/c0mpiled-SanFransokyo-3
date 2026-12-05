@@ -8,6 +8,7 @@ import type {
   DiagnosisContext,
   FactoryAgentAdapter,
   PlanContext,
+  ReplanContext,
   ReviewContext,
   TriageContext,
 } from "../factory/adapter.js";
@@ -324,7 +325,7 @@ export class RulesAgentAdapter implements FactoryAgentAdapter {
     });
     reviewerTools.inspectActiveConstraints();
 
-    const policy = auditRunbookPolicy(ctx.runbook);
+    const policy = auditRunbookPolicy(ctx.runbook, { world: ctx.world });
 
     if (!policy.approved) {
       return {
@@ -352,6 +353,179 @@ export class RulesAgentAdapter implements FactoryAgentAdapter {
         {
           agent: "REVIEWER",
           message: `Audit APPROVED Runbook v${ctx.runbook.version}: Twin Sandbox verified safe cooldown to ${ctx.sandboxResult.final_temp_c}°C with zero blackouts. Attaching cryptographic approval signature.`,
+        },
+      ],
+    };
+  }
+
+  async replanOnFailure(ctx: ReplanContext): Promise<AdapterPlanOutput> {
+    const plannerTools = createFactoryToolHandlers({
+      agent: "PLANNER",
+      world: ctx.world,
+      incidentId: ctx.incident.incident_id,
+      constraints: ctx.constraints,
+      trace: ctx.trace,
+    });
+    const grid = plannerTools.inspectPowerGrid();
+    const warehouse = plannerTools.inspectWarehouseInventory();
+    const activeConstraints = plannerTools.inspectActiveConstraints();
+
+    const minBatteryConstraint = activeConstraints.constraints.find(
+      (c) => c.type === "MIN_BATTERY_RESERVE_PCT" && typeof c.value === "number"
+    );
+    const minBatteryPct =
+      typeof minBatteryConstraint?.value === "number"
+        ? minBatteryConstraint.value
+        : 25;
+
+    const compute = ctx.world.buildings.compute_block_a;
+    const solarDegraded = ctx.world.buildings.solar_array.efficiency < 0.7;
+    const steps: RunbookStep[] = [];
+    const repairDeps: string[] = [];
+    let lastGridDep: string | null = null;
+
+    if (compute.coolingPumpStatus !== "NOMINAL") {
+      if (!compute.powerIsolated) {
+        steps.push({
+          step_id: "replan_isolate",
+          assigned_agent: "GRID",
+          action_type: "ISOLATE_SUBCIRCUIT",
+          target_building: "compute_block_a",
+          params: { circuit: "compute_sub_a" },
+          depends_on: [],
+          safety_preconditions: [],
+        });
+        repairDeps.push("replan_isolate");
+        lastGridDep = "replan_isolate";
+      }
+
+      if (!compute.sparePumpDelivered) {
+        if (warehouse.inventory.cooling_pump > 0) {
+          steps.push({
+            step_id: "replan_dispatch_pump",
+            assigned_agent: "CARGO",
+            action_type: "DISPATCH_SPARE_PART",
+            target_building: "compute_block_a",
+            params: { part_type: "cooling_pump", source_building: "warehouse" },
+            depends_on: [],
+            safety_preconditions: [],
+          });
+          repairDeps.push("replan_dispatch_pump");
+        } else {
+          steps.push({
+            step_id: "replan_reroute_pump",
+            assigned_agent: "CARGO",
+            action_type: "REROUTE_SPARE_PART",
+            target_building: "compute_block_a",
+            params: {
+              part_type: "cooling_pump",
+              source_building: "radiator_bank",
+            },
+            depends_on: [],
+            safety_preconditions: [],
+          });
+          repairDeps.push("replan_reroute_pump");
+        }
+      }
+
+      steps.push({
+        step_id: "replan_replace_pump",
+        assigned_agent: "THERMAL",
+        action_type: "REPLACE_COOLING_PUMP",
+        target_building: "compute_block_a",
+        params: { pump_slot: "pump_b" },
+        depends_on: repairDeps,
+        safety_preconditions: [
+          {
+            type: "POWER_ISOLATED",
+            target_building: "compute_block_a",
+            expected: true,
+          },
+          {
+            type: "SPARE_PART_DELIVERED",
+            target_building: "compute_block_a",
+            part_type: "cooling_pump",
+          },
+        ],
+      });
+      lastGridDep = "replan_replace_pump";
+    }
+
+    if (solarDegraded && grid.base_facility_demand_kw > 120) {
+      steps.push({
+        step_id: "replan_shed_load",
+        assigned_agent: "GRID",
+        action_type: "SHED_NON_CRITICAL_LOAD",
+        target_building: "solar_array",
+        params: { target_base_kw: 100 },
+        depends_on: lastGridDep ? [lastGridDep] : [],
+        safety_preconditions: [],
+      });
+      lastGridDep = "replan_shed_load";
+    }
+
+    if (grid.battery_reserve_pct < minBatteryPct + 5) {
+      const rechargeTarget = Math.min(85, Math.max(40, minBatteryPct + 12));
+      steps.push({
+        step_id: "replan_recharge_battery",
+        assigned_agent: "GRID",
+        action_type: "RECHARGE_BATTERY_BUFFER",
+        target_building: "solar_array",
+        params: { target_pct: rechargeTarget },
+        depends_on: lastGridDep ? [lastGridDep] : [],
+        safety_preconditions: [],
+      });
+      lastGridDep = "replan_recharge_battery";
+    }
+
+    steps.push({
+      step_id: "replan_check_battery",
+      assigned_agent: "GRID",
+      action_type: "CHECK_BATTERY_RESERVE",
+      target_building: "solar_array",
+      params: { min_pct: minBatteryPct },
+      depends_on: lastGridDep ? [lastGridDep] : [],
+      safety_preconditions: [
+        { type: "BATTERY_RESERVE_MIN_PCT", min_pct: minBatteryPct },
+      ],
+    });
+
+    const stages = solarDegraded ? [30, 60, 100] : [40, 75, 100];
+    steps.push({
+      step_id: "replan_staged_reenergize",
+      assigned_agent: "GRID",
+      action_type: "STAGED_REENERGIZE",
+      target_building: "compute_block_a",
+      params: { stages_pct: stages },
+      depends_on: ["replan_check_battery"],
+      safety_preconditions: [
+        {
+          type: "PUMP_STATUS",
+          target_building: "compute_block_a",
+          expected: "NOMINAL",
+        },
+      ],
+    });
+
+    steps.push({
+      step_id: "replan_verify",
+      assigned_agent: "INSPECTOR",
+      action_type: "VERIFY_THERMAL_AND_VOLTAGE",
+      target_building: "compute_block_a",
+      params: {},
+      depends_on: ["replan_staged_reenergize"],
+      safety_preconditions: [],
+    });
+
+    plannerTools.previewRunbookInSandbox({ steps });
+
+    return {
+      steps,
+      rationale: `Adaptive recovery v${ctx.version} responding to: ${ctx.anomalyReason}. Preserved completed work and added contingency steps.`,
+      thoughts: [
+        {
+          agent: "PLANNER",
+          message: `Generated adaptive recovery Runbook v${ctx.version} (${steps.length} remaining steps) to handle "${ctx.anomalyReason}".`,
         },
       ],
     };

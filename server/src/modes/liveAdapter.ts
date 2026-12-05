@@ -22,6 +22,7 @@ import type {
   DiagnosisContext,
   FactoryAgentAdapter,
   PlanContext,
+  ReplanContext,
   ReviewContext,
   TriageContext,
 } from "../factory/adapter.js";
@@ -312,6 +313,52 @@ export class LiveAgentAdapter implements FactoryAgentAdapter {
         missing_checks: out.missing_checks,
       },
       thoughts: [{ agent: "REVIEWER", message: out.thought }],
+    };
+  }
+
+  async replanOnFailure(ctx: ReplanContext): Promise<AdapterPlanOutput> {
+    const fallback = this.ensureKeyOrFallback();
+    if (fallback?.replanOnFailure) {
+      return fallback.replanOnFailure(ctx);
+    }
+
+    const suite = buildFactoryAgentSuite({
+      model: this.model,
+      world: ctx.world,
+      incidentId: ctx.incident.incident_id,
+      constraints: ctx.constraints,
+      trace: ctx.trace,
+    });
+
+    const out = await this.runner({
+      agentName: "ORBIT_PLANNER",
+      model: this.model,
+      instructions: `${AGENT_INSTRUCTIONS.PLANNER} You are performing ADAPTIVE REPLANNING mid-execution. Inspect live telemetry, exclude already-completed physical changes, and use SHED_NON_CRITICAL_LOAD, RECHARGE_BATTERY_BUFFER, or REROUTE_SPARE_PART when needed to overcome mid-execution faults.`,
+      tools: suite.planner.tools as LiveRunnerRequest<unknown>["tools"],
+      prompt: JSON.stringify({
+        mode: "ADAPTIVE_REPLAN",
+        version: ctx.version,
+        incident: ctx.incident,
+        anomaly_reason: ctx.anomalyReason,
+        execution_progress: ctx.executionProgress,
+        failed_runbook: ctx.failedRunbook,
+        world_buildings: ctx.world.buildings,
+        power_grid: ctx.world.powerGrid,
+        operator_constraints: ctx.constraints ?? [],
+        previous_review_feedback: ctx.previousFeedback ?? null,
+      }),
+      outputSchema: PlannerAgentOutputSchema,
+    });
+
+    const steps: RunbookStep[] = out.steps.map((s) => ({
+      ...s,
+      params: normalizeStepParams(s.params as Record<string, unknown>),
+    }));
+
+    return {
+      steps,
+      rationale: out.rationale,
+      thoughts: [{ agent: "PLANNER", message: out.thought }],
     };
   }
 }

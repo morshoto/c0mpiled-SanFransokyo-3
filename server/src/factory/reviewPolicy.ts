@@ -1,4 +1,13 @@
-import { validateRunbookDag, type Runbook } from "../domain/index.js";
+import {
+  validateRunbookDag,
+  type Runbook,
+  type WorldState,
+} from "../domain/index.js";
+
+export interface PolicyAuditOptions {
+  world?: WorldState;
+  isAdaptiveReplan?: boolean;
+}
 
 export interface PolicyAuditResult {
   approved: boolean;
@@ -11,7 +20,10 @@ export interface PolicyAuditResult {
  * REVIEWER never writes Runbook steps — it audits structure, safety preconditions,
  * staged grid restart discipline, and Twin Sandbox evidence.
  */
-export function auditRunbookPolicy(runbook: Runbook): PolicyAuditResult {
+export function auditRunbookPolicy(
+  runbook: Runbook,
+  options: PolicyAuditOptions = {}
+): PolicyAuditResult {
   const missingChecks: string[] = [];
 
   const dag = validateRunbookDag(runbook.steps);
@@ -36,12 +48,14 @@ export function auditRunbookPolicy(runbook: Runbook): PolicyAuditResult {
   }
 
   // 2. Electrical isolation safety precondition before thermal pump replacement
+  const pumpAlreadyNominal =
+    options.world?.buildings.compute_block_a.coolingPumpStatus === "NOMINAL";
   const replaceStep = runbook.steps.find(
     (s) => s.action_type === "REPLACE_COOLING_PUMP"
   );
-  if (!replaceStep) {
+  if (!replaceStep && !pumpAlreadyNominal) {
     missingChecks.push("Missing REPLACE_COOLING_PUMP step");
-  } else {
+  } else if (replaceStep) {
     const hasPowerIsolationPrecondition = replaceStep.safety_preconditions.some(
       (p) => p.type === "POWER_ISOLATED" && p.expected === true
     );

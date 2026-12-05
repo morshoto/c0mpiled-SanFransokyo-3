@@ -9,9 +9,11 @@ import type {
   DiagnosisContext,
   FactoryAgentAdapter,
   PlanContext,
+  ReplanContext,
   ReviewContext,
   TriageContext,
 } from "../factory/adapter.js";
+import { RulesAgentAdapter } from "./rulesAdapter.js";
 import {
   ReplayRecordingSchema,
   type RecordedRevision,
@@ -118,6 +120,13 @@ export class SessionRecorderAdapter implements FactoryAgentAdapter {
     }
     return out;
   }
+
+  async replanOnFailure(ctx: ReplanContext): Promise<AdapterPlanOutput> {
+    if (this.inner.replanOnFailure) {
+      return this.inner.replanOnFailure(ctx);
+    }
+    return new RulesAgentAdapter().replanOnFailure(ctx);
+  }
 }
 
 /**
@@ -162,5 +171,9 @@ export class ReplayAgentAdapter implements FactoryAgentAdapter {
       throw new Error("Replay recording contains no review decisions");
     }
     return structuredClone(rev.review);
+  }
+
+  async replanOnFailure(ctx: ReplanContext): Promise<AdapterPlanOutput> {
+    return new RulesAgentAdapter().replanOnFailure(ctx);
   }
 }

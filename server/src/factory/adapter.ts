@@ -2,6 +2,7 @@ import type { AgentTraceCallbacks } from "../agents/tools.js";
 import type {
   AgentRole,
   ExecutionMode,
+  ExecutionProgress,
   FieldDiagnosisResult,
   IncidentRecord,
   OperatorConstraint,
@@ -77,10 +78,24 @@ export interface ReviewContext {
   trace?: AgentTraceCallbacks;
 }
 
+export interface ReplanContext {
+  world: WorldState;
+  incident: IncidentRecord;
+  anomalyReason: string;
+  failedRunbook: Runbook;
+  executionProgress: ExecutionProgress;
+  version: number;
+  previousRunbook?: Runbook;
+  previousFeedback?: ReviewStatus;
+  constraints?: OperatorConstraint[];
+  trace?: AgentTraceCallbacks;
+}
+
 export interface FactoryAgentAdapter {
   readonly mode: ExecutionMode;
   triage(ctx: TriageContext): Promise<AdapterTriageOutput>;
   diagnose(ctx: DiagnosisContext): Promise<AdapterDiagnosisOutput>;
   planRunbook(ctx: PlanContext): Promise<AdapterPlanOutput>;
   reviewRunbook(ctx: ReviewContext): Promise<AdapterReviewOutput>;
+  replanOnFailure?(ctx: ReplanContext): Promise<AdapterPlanOutput>;
 }
