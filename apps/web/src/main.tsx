@@ -4,10 +4,10 @@ import { createRoot } from "react-dom/client";
 import { MODES } from "../../../packages/contracts/src/index.ts";
 import type { Frame, Mode } from "../../../packages/contracts/src/index.ts";
 import { Dashboard } from "./Dashboard.tsx";
-import { classifyNotice, fulfillmentTone, runFinished } from "./dashboard/telemetry.ts";
+import { classifyNotice, runFinished } from "./dashboard/telemetry.ts";
 import type { NoticeTone } from "./dashboard/telemetry.ts";
 import { DiagnosticsDrawer, FactoryDrawer } from "./Drawers.tsx";
-import { elapsed, integer, pct, stableUsd } from "./format.ts";
+import { elapsed } from "./format.ts";
 import { OperationsStream } from "./stream.ts";
 import { World } from "./World.tsx";
 import { startingGraphics } from "./world-scene.ts";
@@ -65,53 +65,6 @@ function Masthead({ page, setPage, state, openDiagnostics }: {
         </div>
       </div>
     </header>
-  );
-}
-
-function TopTelemetryBar({ frame }: { frame: Frame | null }) {
-  const metrics = frame?.world.metrics;
-  const fulfilled = metrics && metrics.demand > 0 ? metrics.served / metrics.demand : undefined;
-  const serviceTone = fulfillmentTone(fulfilled);
-  const customerDegraded = Boolean(metrics && metrics.activeCustomers < metrics.customerCount);
-  const clockState = !frame
-    ? "Mission clock"
-    : runFinished(frame)
-      ? "Run complete"
-      : frame.speed === 0
-        ? (frame.world.tick === 0 ? "Ready" : "Paused")
-        : `Running ${frame.speed}×`;
-
-  return (
-    <section className={`top-telemetry-bar tone-${serviceTone}`} aria-label="Mission telemetry">
-      <div className="telemetry-item">
-        <span className="telemetry-label">Service</span>
-        <strong className={`telemetry-value tone-${serviceTone}`}>
-          <i className="status-dot" />
-          {fulfilled === undefined ? "—" : pct(fulfilled)}
-        </strong>
-      </div>
-      <div className="telemetry-item">
-        <span className="telemetry-label">Compute</span>
-        <strong className={`telemetry-value${serviceTone === "alert" || serviceTone === "warn" ? ` tone-${serviceTone}` : ""}`}>
-          {metrics ? `${integer(metrics.served)} / ${integer(metrics.demand)}` : "—"}
-        </strong>
-      </div>
-      <div className="telemetry-item">
-        <span className="telemetry-label">Customers</span>
-        <strong className={`telemetry-value${customerDegraded ? ` tone-${serviceTone === "alert" ? "alert" : "warn"}` : ""}`}>
-          {metrics ? `${integer(metrics.activeCustomers)} / ${integer(metrics.customerCount)}` : "—"}
-        </strong>
-      </div>
-      <div className="telemetry-item">
-        <span className="telemetry-label">Revenue</span>
-        <strong className="telemetry-value">{metrics ? stableUsd(metrics.revenue) : "—"}</strong>
-      </div>
-      <div className="telemetry-item telemetry-clock">
-        <span className="telemetry-label">Sim time</span>
-        <strong className="telemetry-value">{frame ? elapsed(frame.world.simTime) : "—"}</strong>
-        <span className={`telemetry-state${frame && frame.speed > 0 ? " is-live" : ""}`}>{clockState}</span>
-      </div>
-    </section>
   );
 }
 
@@ -207,10 +160,9 @@ function App() {
       <main className="app-main" id="workspace">
         <div className="workspace-heading">
           <div><h1>{page === "world" ? "Surface operations" : "Operations dashboard"}</h1>
-            <p>{frame ? modeDescription[frame.mode] : "Awaiting the mission feed"}{frame && !state.operator ? " · Observer access" : ""}</p></div>
+            <p>{frame ? `${modeDescription[frame.mode]} · ${elapsed(frame.world.simTime)}` : "Awaiting the mission feed"}{frame && !state.operator ? " · Observer access" : ""}</p></div>
           <TimeControls state={state} />
         </div>
-        <TopTelemetryBar frame={frame} />
         {state.detail && <div className="notice notice-alert" role="status">
           <span className="notice-content"><span className="notice-icon" aria-hidden="true">!</span><span>{frame ? "Showing the last received snapshot. " : "Mission feed unavailable. "}{state.detail}</span></span>
           <button type="button" className="notice-action" onClick={telemetry.start}>Reconnect</button>
