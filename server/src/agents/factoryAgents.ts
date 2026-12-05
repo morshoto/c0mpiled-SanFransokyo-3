@@ -107,15 +107,25 @@ export function normalizeStepParams(
 export async function defaultOpenAiAgentsRunner<TOutput>(
   req: LiveRunnerRequest<TOutput>
 ): Promise<TOutput> {
-  const agent = new Agent({
-    name: req.agentName,
-    model: req.model,
-    instructions: req.instructions,
-    tools: req.tools ?? [],
-    handoffs: req.handoffs ?? [],
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    outputType: req.outputSchema as any,
-  });
+  const agent =
+    req.handoffs && req.handoffs.length > 0
+      ? Agent.create({
+          name: req.agentName,
+          model: req.model,
+          instructions: req.instructions,
+          tools: req.tools ?? [],
+          handoffs: req.handoffs,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          outputType: req.outputSchema as any,
+        })
+      : new Agent({
+          name: req.agentName,
+          model: req.model,
+          instructions: req.instructions,
+          tools: req.tools ?? [],
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          outputType: req.outputSchema as any,
+        });
 
   const result = await run(agent, req.prompt);
   if (!result.finalOutput) {
