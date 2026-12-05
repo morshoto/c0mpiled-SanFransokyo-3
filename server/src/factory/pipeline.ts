@@ -1,3 +1,4 @@
+import type { AgentTraceCallbacks } from "../agents/tools.js";
 import {
   createRunbook,
   type AgentBadgeStatus,
@@ -6,6 +7,7 @@ import {
   type FactoryEvent,
   type FactoryEventType,
   type FieldDiagnosisResult,
+  type OperatorConstraint,
   type PipelineStage,
   type Runbook,
   type TriageResult,
@@ -24,6 +26,7 @@ export interface SoftwareFactoryPipelineOptions {
   adapter: FactoryAgentAdapter;
   maxRevisions?: number;
   respectThoughtDelays?: boolean;
+  getConstraints?: () => OperatorConstraint[];
   onEvent?: (event: FactoryEvent) => void;
 }
 
@@ -52,6 +55,7 @@ export class SoftwareFactoryPipeline {
   private adapter: FactoryAgentAdapter;
   private readonly maxRevisions: number;
   private readonly respectThoughtDelays: boolean;
+  private readonly getConstraints?: () => OperatorConstraint[];
   private readonly onEvent?: (event: FactoryEvent) => void;
 
   private stage: PipelineStage = "IDLE";
@@ -64,8 +68,32 @@ export class SoftwareFactoryPipeline {
     this.adapter = options.adapter;
     this.maxRevisions = options.maxRevisions ?? 3;
     this.respectThoughtDelays = options.respectThoughtDelays ?? false;
+    this.getConstraints = options.getConstraints;
     this.onEvent = options.onEvent;
     this.resetAgentStatuses();
+  }
+
+  private createTraceCallbacks(): AgentTraceCallbacks {
+    return {
+      onToolCalled: (evt) => {
+        this.emit("agent.tool_called", { ...evt });
+      },
+      onToolResult: (evt) => {
+        this.emit("agent.tool_result", {
+          agent: evt.agent,
+          tool: evt.tool,
+          ok: evt.ok,
+          summary: evt.summary,
+        });
+      },
+      onHandoff: (evt) => {
+        this.emit("agent.handoff", { ...evt });
+      },
+    };
+  }
+
+  private currentConstraints(): OperatorConstraint[] {
+    return this.getConstraints ? this.getConstraints() : [];
   }
 
   setAdapter(adapter: FactoryAgentAdapter): void {
@@ -164,19 +192,24 @@ export class SoftwareFactoryPipeline {
     this.runbooks = [];
     this.executor = null;
 
+    const trace = this.createTraceCallbacks();
+    const constraints = this.currentConstraints();
+
     // Phase 0: Fast Triage
     this.setStage("TRIAGE", `Triaging ${incident.title}`);
     this.setAgentStatus("PLANNER", "DIAGNOSING", "Running rapid anomaly triage");
     const triageOut = await this.adapter.triage({
       world: currentWorld,
       incident,
+      constraints,
+      trace,
     });
     await this.emitThoughts(triageOut.thoughts);
 
     // Phase 1: Pre-Diagnosis (THERMAL & GRID immediately rush on-site without waiting for approval)
     this.setStage(
       "PRE_DIAGNOSIS",
-      "Dispatching THERMAL and GRID for immediate on-site telemetry"
+      "Dispatching THERMAL, GRID, CARGO, and INSPECTOR for pre-diagnosis"
     );
     currentWorld = moveRobotToBuilding(
       currentWorld,
@@ -201,16 +234,30 @@ export class SoftwareFactoryPipeline {
       "DIAGNOSING",
       `Checking subcircuit isolation and battery reserve`
     );
+    this.setAgentStatus(
+      "CARGO",
+      "DIAGNOSING",
+      "Verifying warehouse spare stock and dispatch ETA"
+    );
+    this.setAgentStatus(
+      "INSPECTOR",
+      "DIAGNOSING",
+      "Defining thermal and voltage clearance criteria"
+    );
 
     const diagnosisOut = await this.adapter.diagnose({
       world: currentWorld,
       incident,
       triage: triageOut.result,
+      constraints,
+      trace,
     });
     await this.emitThoughts(diagnosisOut.thoughts);
 
     this.setAgentStatus("THERMAL", "WAITING_APPROVAL", "Diagnosis complete");
     this.setAgentStatus("GRID", "WAITING_APPROVAL", "Electrical reading logged");
+    this.setAgentStatus("CARGO", "WAITING_APPROVAL", "Spare stock confirmed");
+    this.setAgentStatus("INSPECTOR", "WAITING_APPROVAL", "Clearance criteria ready");
 
     // Phase 2 & 3: PLANNER -> Twin Sandbox -> Independent REVIEWER (Reject/Revise Loop)
     let previousRunbook: Runbook | undefined;
@@ -235,6 +282,8 @@ export class SoftwareFactoryPipeline {
         version,
         previousRunbook,
         previousFeedback: previousRunbook?.review_status,
+        constraints: this.currentConstraints(),
+        trace,
       });
       await this.emitThoughts(planOut.thoughts);
 
@@ -280,6 +329,8 @@ export class SoftwareFactoryPipeline {
         diagnosis: diagnosisOut.result,
         runbook,
         sandboxResult,
+        constraints: this.currentConstraints(),
+        trace,
       });
       await this.emitThoughts(reviewOut.thoughts);
 

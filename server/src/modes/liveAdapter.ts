@@ -1,14 +1,19 @@
-import { Agent, run } from "@openai/agents";
-import { z } from "zod";
 import {
-  BuildingIdSchema,
-  FieldAgentRoleSchema,
-  ReviewDecisionStatusSchema,
-  RunbookActionTypeSchema,
-  SafetyPreconditionSchema,
-  TriageResultSchema,
-  type RunbookStep,
-} from "../domain/index.js";
+  AGENT_INSTRUCTIONS,
+  buildFactoryAgentSuite,
+  CargoFieldOutputSchema,
+  defaultOpenAiAgentsRunner,
+  GridFieldOutputSchema,
+  InspectorFieldOutputSchema,
+  normalizeStepParams,
+  PlannerAgentOutputSchema,
+  ReviewerAgentOutputSchema,
+  ThermalFieldOutputSchema,
+  TriageAgentOutputSchema,
+  type LiveRunnerRequest,
+  type LiveStructuredRunner,
+} from "../agents/factoryAgents.js";
+import type { FieldAgentRole, RunbookStep } from "../domain/index.js";
 import type {
   AdapterDiagnosisOutput,
   AdapterPlanOutput,
@@ -21,6 +26,8 @@ import type {
   TriageContext,
 } from "../factory/adapter.js";
 
+export type { LiveRunnerRequest, LiveStructuredRunner };
+
 export class MissingOpenAiApiKeyError extends Error {
   constructor() {
     super(
@@ -30,68 +37,6 @@ export class MissingOpenAiApiKeyError extends Error {
   }
 }
 
-// Strict OpenAI Structured Outputs schemas (explicit keys, no open z.record)
-const TriageAgentOutputSchema = TriageResultSchema.extend({
-  thought: z.string().min(1),
-});
-
-const ThermalFieldOutputSchema = z.object({
-  thermal_report: z.string().min(1),
-  failed_component: z.string().min(1),
-  thought: z.string().min(1),
-});
-
-const GridFieldOutputSchema = z.object({
-  grid_report: z.string().min(1),
-  requires_power_isolation: z.boolean(),
-  thought: z.string().min(1),
-});
-
-const StrictStepParamsSchema = z.object({
-  circuit: z.string().nullable(),
-  part_type: z.enum(["cooling_pump"]).nullable(),
-  source_building: BuildingIdSchema.nullable(),
-  pump_slot: z.string().nullable(),
-  min_pct: z.number().nullable(),
-  stages_pct: z.array(z.number()).nullable(),
-  target_pct: z.number().nullable(),
-});
-
-const StrictRunbookStepSchema = z.object({
-  step_id: z.string().min(1),
-  assigned_agent: FieldAgentRoleSchema,
-  action_type: RunbookActionTypeSchema,
-  target_building: BuildingIdSchema,
-  params: StrictStepParamsSchema,
-  depends_on: z.array(z.string()),
-  safety_preconditions: z.array(SafetyPreconditionSchema),
-});
-
-const PlannerAgentOutputSchema = z.object({
-  rationale: z.string().min(1),
-  thought: z.string().min(1),
-  steps: z.array(StrictRunbookStepSchema).min(1),
-});
-
-const ReviewerAgentOutputSchema = z.object({
-  status: ReviewDecisionStatusSchema,
-  reviewer_comment: z.string().min(1),
-  missing_checks: z.array(z.string()),
-  thought: z.string().min(1),
-});
-
-export interface LiveRunnerRequest<TOutput> {
-  agentName: string;
-  instructions: string;
-  prompt: string;
-  model: string;
-  outputSchema: z.ZodType<TOutput>;
-}
-
-export type LiveStructuredRunner = <TOutput>(
-  req: LiveRunnerRequest<TOutput>
-) => Promise<TOutput>;
-
 export interface LiveAgentAdapterOptions {
   apiKey?: string;
   model?: string;
@@ -99,40 +44,9 @@ export interface LiveAgentAdapterOptions {
   runner?: LiveStructuredRunner;
 }
 
-function normalizeStepParams(
-  raw: Record<string, unknown>
-): Record<string, unknown> {
-  const clean: Record<string, unknown> = {};
-  for (const [key, val] of Object.entries(raw)) {
-    if (val !== null && val !== undefined) {
-      clean[key] = val;
-    }
-  }
-  return clean;
-}
-
-async function defaultOpenAiAgentsRunner<TOutput>(
-  req: LiveRunnerRequest<TOutput>
-): Promise<TOutput> {
-  const agent = new Agent({
-    name: req.agentName,
-    model: req.model,
-    instructions: req.instructions,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    outputType: req.outputSchema as any,
-  });
-
-  const result = await run(agent, req.prompt);
-  if (!result.finalOutput) {
-    throw new Error(`Agent ${req.agentName} returned no structured output`);
-  }
-  return req.outputSchema.parse(result.finalOutput);
-}
-
 /**
- * LIVE mode adapter powered by @openai/agents with Zod Structured Outputs.
- * Runs distinct agent personas (TRIAGE, THERMAL_FIELD, GRID_FIELD, PLANNER, REVIEWER)
- * and passes rejection feedback across planner revisions.
+ * LIVE mode adapter powered by @openai/agents with Function Tools, Handoffs,
+ * and Zod Structured Outputs. Delegates agent/tool construction to factoryAgents.
  */
 export class LiveAgentAdapter implements FactoryAgentAdapter {
   readonly mode = "LIVE" as const;
@@ -165,19 +79,43 @@ export class LiveAgentAdapter implements FactoryAgentAdapter {
 
     this.plannerHistory.length = 0;
 
+    const suite = buildFactoryAgentSuite({
+      model: this.model,
+      world: ctx.world,
+      incidentId: ctx.incident.incident_id,
+      constraints: ctx.constraints,
+      trace: ctx.trace,
+    });
+
     const out = await this.runner({
       agentName: "ORBIT_TRIAGE",
       model: this.model,
-      instructions:
-        "You are ORBIT FOUNDRY Triage AI. Classify lunar infrastructure incidents rapidly into urgency, probable_cause, field_diagnosis_required, summary, and a concise thought.",
+      instructions: AGENT_INSTRUCTIONS.TRIAGE,
+      tools: suite.triage.tools as LiveRunnerRequest<unknown>["tools"],
+      handoffs: suite.triageHandoffs,
       prompt: JSON.stringify({
         incident: ctx.incident,
         compute_block_a: ctx.world.buildings.compute_block_a,
         radiator_bank: ctx.world.buildings.radiator_bank,
         power_grid: ctx.world.powerGrid,
+        warehouse: ctx.world.buildings.warehouse,
       }),
       outputSchema: TriageAgentOutputSchema,
     });
+
+    const handoffRoles: FieldAgentRole[] | undefined = Array.isArray(
+      out.handoff_roles
+    )
+      ? out.handoff_roles
+      : undefined;
+
+    for (const target of handoffRoles ?? ["THERMAL", "GRID"]) {
+      ctx.trace?.onHandoff?.({
+        from: "PLANNER",
+        to: target,
+        reason: `Triage delegated ${ctx.incident.scenario_id} inspection to ${target}`,
+      });
+    }
 
     return {
       result: {
@@ -185,6 +123,7 @@ export class LiveAgentAdapter implements FactoryAgentAdapter {
         probable_cause: out.probable_cause,
         field_diagnosis_required: out.field_diagnosis_required,
         summary: out.summary,
+        ...(handoffRoles ? { handoff_roles: handoffRoles } : {}),
       },
       thoughts: [{ agent: "PLANNER", message: out.thought }],
     };
@@ -194,12 +133,24 @@ export class LiveAgentAdapter implements FactoryAgentAdapter {
     const fallback = this.ensureKeyOrFallback();
     if (fallback) return fallback.diagnose(ctx);
 
-    const [thermalOut, gridOut] = await Promise.all([
+    const suite = buildFactoryAgentSuite({
+      model: this.model,
+      world: ctx.world,
+      incidentId: ctx.incident.incident_id,
+      constraints: ctx.constraints,
+      trace: ctx.trace,
+    });
+
+    const requestedHandoffs = ctx.triage.handoff_roles;
+    const includeCargo = requestedHandoffs?.includes("CARGO") ?? false;
+    const includeInspector = requestedHandoffs !== undefined;
+
+    const [thermalOut, gridOut, cargoOut, inspectorOut] = await Promise.all([
       this.runner({
         agentName: "THERMAL_FIELD",
         model: this.model,
-        instructions:
-          "You are THERMAL field AI on the lunar surface. Inspect cooling telemetry and report thermal_report, failed_component, and thought.",
+        instructions: AGENT_INSTRUCTIONS.THERMAL,
+        tools: suite.thermal.tools as LiveRunnerRequest<unknown>["tools"],
         prompt: JSON.stringify({
           incident: ctx.incident,
           triage: ctx.triage,
@@ -211,8 +162,8 @@ export class LiveAgentAdapter implements FactoryAgentAdapter {
       this.runner({
         agentName: "GRID_FIELD",
         model: this.model,
-        instructions:
-          "You are GRID field AI on the lunar surface. Inspect electrical circuits and battery reserve and report grid_report, requires_power_isolation, and thought.",
+        instructions: AGENT_INSTRUCTIONS.GRID,
+        tools: suite.grid.tools as LiveRunnerRequest<unknown>["tools"],
         prompt: JSON.stringify({
           incident: ctx.incident,
           compute_block_a: ctx.world.buildings.compute_block_a,
@@ -220,21 +171,62 @@ export class LiveAgentAdapter implements FactoryAgentAdapter {
         }),
         outputSchema: GridFieldOutputSchema,
       }),
+      includeCargo
+        ? this.runner({
+            agentName: "CARGO_FIELD",
+            model: this.model,
+            instructions: AGENT_INSTRUCTIONS.CARGO,
+            tools: suite.cargo.tools as LiveRunnerRequest<unknown>["tools"],
+            prompt: JSON.stringify({
+              incident: ctx.incident,
+              warehouse: ctx.world.buildings.warehouse,
+              cargo_rover: ctx.world.robots.CARGO,
+            }),
+            outputSchema: CargoFieldOutputSchema,
+          })
+        : Promise.resolve(null),
+      includeInspector
+        ? this.runner({
+            agentName: "INSPECTOR_FIELD",
+            model: this.model,
+            instructions: AGENT_INSTRUCTIONS.INSPECTOR,
+            tools: suite.inspector.tools as LiveRunnerRequest<unknown>["tools"],
+            prompt: JSON.stringify({
+              incident: ctx.incident,
+              compute_block_a: ctx.world.buildings.compute_block_a,
+              power_grid: ctx.world.powerGrid,
+              constraints: ctx.constraints ?? [],
+            }),
+            outputSchema: InspectorFieldOutputSchema,
+          })
+        : Promise.resolve(null),
     ]);
+
+    const thoughts: AdapterDiagnosisOutput["thoughts"] = [
+      { agent: "THERMAL", message: thermalOut.thought },
+      { agent: "GRID", message: gridOut.thought },
+    ];
+    if (cargoOut) {
+      thoughts.push({ agent: "CARGO", message: cargoOut.thought });
+    }
+    if (inspectorOut) {
+      thoughts.push({ agent: "INSPECTOR", message: inspectorOut.thought });
+    }
 
     return {
       result: {
         thermal_report: thermalOut.thermal_report,
         grid_report: gridOut.grid_report,
+        ...(cargoOut ? { cargo_report: cargoOut.cargo_report } : {}),
+        ...(inspectorOut
+          ? { inspector_criteria: inspectorOut.inspector_criteria }
+          : {}),
         failed_component: thermalOut.failed_component,
         requires_power_isolation: gridOut.requires_power_isolation,
         measured_temp_c: ctx.world.buildings.compute_block_a.temperatureC,
         measured_battery_reserve_pct: ctx.world.powerGrid.batteryReservePct,
       },
-      thoughts: [
-        { agent: "THERMAL", message: thermalOut.thought },
-        { agent: "GRID", message: gridOut.thought },
-      ],
+      thoughts,
     };
   }
 
@@ -242,12 +234,21 @@ export class LiveAgentAdapter implements FactoryAgentAdapter {
     const fallback = this.ensureKeyOrFallback();
     if (fallback) return fallback.planRunbook(ctx);
 
+    const suite = buildFactoryAgentSuite({
+      model: this.model,
+      world: ctx.world,
+      incidentId: ctx.incident.incident_id,
+      constraints: ctx.constraints,
+      trace: ctx.trace,
+    });
+
     const promptPayload = {
       version: ctx.version,
       incident: ctx.incident,
       triage: ctx.triage,
       diagnosis: ctx.diagnosis,
       warehouse_inventory: ctx.world.buildings.warehouse.inventory,
+      operator_constraints: ctx.constraints ?? [],
       previous_history: this.plannerHistory,
       previous_review_feedback: ctx.previousFeedback ?? null,
     };
@@ -255,8 +256,8 @@ export class LiveAgentAdapter implements FactoryAgentAdapter {
     const out = await this.runner({
       agentName: "ORBIT_PLANNER",
       model: this.model,
-      instructions:
-        "You are PLANNER in ORBIT FOUNDRY Software Factory. Produce a valid DAG of Runbook steps using GRID, CARGO, THERMAL, INSPECTOR. Always parallelize independent steps (power isolation + spare part dispatch), enforce POWER_ISOLATED and SPARE_PART_DELIVERED safety preconditions before pump replacement, and incorporate any REVIEWER rejection feedback immediately.",
+      instructions: AGENT_INSTRUCTIONS.PLANNER,
+      tools: suite.planner.tools as LiveRunnerRequest<unknown>["tools"],
       prompt: JSON.stringify(promptPayload),
       outputSchema: PlannerAgentOutputSchema,
     });
@@ -281,16 +282,25 @@ export class LiveAgentAdapter implements FactoryAgentAdapter {
     const fallback = this.ensureKeyOrFallback();
     if (fallback) return fallback.reviewRunbook(ctx);
 
+    const suite = buildFactoryAgentSuite({
+      model: this.model,
+      world: ctx.world,
+      incidentId: ctx.incident.incident_id,
+      constraints: ctx.constraints,
+      trace: ctx.trace,
+    });
+
     const out = await this.runner({
       agentName: "ORBIT_REVIEWER",
       model: this.model,
-      instructions:
-        "You are independent REVIEWER in ORBIT FOUNDRY. You never write Runbook code. Strictly audit the Runbook and Twin Sandbox result for electrical isolation preconditions, battery reserve verification (CHECK_BATTERY_RESERVE), staged load-limited re-energization (STAGED_REENERGIZE), zero blackouts, and INSPECTOR sign-off. REJECT if any check fails.",
+      instructions: AGENT_INSTRUCTIONS.REVIEWER,
+      tools: suite.reviewer.tools as LiveRunnerRequest<unknown>["tools"],
       prompt: JSON.stringify({
         incident: ctx.incident,
         diagnosis: ctx.diagnosis,
         runbook: ctx.runbook,
         sandbox_test_result: ctx.sandboxResult,
+        operator_constraints: ctx.constraints ?? [],
       }),
       outputSchema: ReviewerAgentOutputSchema,
     });

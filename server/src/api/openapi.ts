@@ -63,7 +63,7 @@ export const openApiSpec = {
         tags: ["World & Dashboard"],
         summary: "Real-time Server-Sent Events (SSE) stream",
         description:
-          "Streams initial `snapshot` followed by real-time events: `world.tick`, `agent.status`, `agent.thought`, `incident.triggered`, `incident.resolved`, `factory.stage`, `runbook.created`, `runbook.tested`, `runbook.reviewed`, `runbook.step_updated`.",
+          "Streams initial `snapshot` followed by real-time events: `world.tick`, `agent.status`, `agent.thought`, `agent.tool_called`, `agent.tool_result`, `agent.handoff`, `incident.triggered`, `incident.resolved`, `factory.stage`, `runbook.created`, `runbook.tested`, `runbook.reviewed`, `runbook.step_updated`.",
         responses: {
           "200": {
             description: "SSE stream",
