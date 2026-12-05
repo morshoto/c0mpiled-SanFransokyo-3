@@ -1,10 +1,10 @@
-import { ROBOTS, TICK_SECONDS } from "../../contracts/src/index";
+import { ALL_ROBOTS, TICK_SECONDS, robotRoleOf } from "../../contracts/src/index";
 import type {
-  Cell, CommandReceipt, EngineCommand, Facility, Incident, Metrics, NetworkEdge, RecoveryPlan, RobotRole,
+  Cell, CommandReceipt, EngineCommand, Facility, Incident, Metrics, NetworkEdge, RecoveryPlan, RobotRole, RoverId,
 } from "../../contracts/src/index";
 import {
-  BATTERIES, CAPACITY_UNITS, FACILITIES, HOURLY_PRICE_USD, LOOPS, NETWORK, PUMP_ID,
-  ROVER_BATTERY_JOULES, ROVER_START, ROVER_STATIONS, SWITCHBOARD_ID, WAREHOUSE_ID, makeCustomers, makeHazards, makeRoads,
+  ALL_ROVER_START, ALL_ROVER_STATIONS, BATTERIES, CAPACITY_UNITS, FACILITIES, HOURLY_PRICE_USD, LOOPS, NETWORK, PUMP_ID,
+  ROVER_BATTERY_JOULES, SWITCHBOARD_ID, WAREHOUSE_ID, makeCustomers, makeHazards, makeRoads,
 } from "./scenario";
 import type { CustomerContract } from "./scenario";
 
@@ -27,6 +27,7 @@ export interface RoverTask {
 }
 
 export interface RoverRuntime {
+  id: RoverId;
   role: RobotRole;
   cell: Cell;
   nextCell: Cell | null;
@@ -78,7 +79,7 @@ export interface WorldState {
   closedRoads: Cell[];
   network: NetworkEdge[];
   disconnectedLinks: string[];
-  rovers: Record<RobotRole, RoverRuntime>;
+  rovers: Record<RoverId, RoverRuntime>;
   metrics: Metrics;
   customers: CustomerContract[];
   sunVisibilityInput: number;
@@ -105,9 +106,10 @@ export interface WorldState {
 }
 
 export function initialState(seed: number, simulationId: string, roleStations?: true): WorldState {
-  const rovers = Object.fromEntries(ROBOTS.map((role) => [role, {
-    role,
-    cell: { ...(roleStations ? ROVER_STATIONS : ROVER_START)[role] },
+  const rovers = Object.fromEntries(ALL_ROBOTS.map((id) => [id, {
+    id,
+    role: robotRoleOf(id),
+    cell: { ...(roleStations ? ALL_ROVER_STATIONS : ALL_ROVER_START)[id] },
     nextCell: null,
     distanceOnEdgeMeters: 0,
     batteryJoules: ROVER_BATTERY_JOULES,

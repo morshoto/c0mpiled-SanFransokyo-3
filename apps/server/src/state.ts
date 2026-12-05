@@ -1,5 +1,5 @@
 import {
-  DEFAULT_SEED, ROLES, type AiStats, type Comparison, type DecisionEvidence, type EngineCommand,
+  DEFAULT_SEED, ROLES, type AiStats, type Comparison, type DecisionEvidence, type EngineCommand, type EngineOperation,
   type Frame, type HistoryPoint, type Mode, type PlanArtifact, type Role, type RoleStatus, type TraceEntry,
 } from "../../../packages/contracts/src/index.ts";
 import { createWorld, snapshot, type WorldState } from "../../../packages/sim/src/index.ts";
@@ -28,11 +28,13 @@ export interface AgentState extends RoleStatus {
   lastInputKey: string | null;
   attempts: number;
   failures: number;
+  nextPatrolTick?: number;
 }
 export interface CommandScope {
   role: Role;
   planHash: string | null;
   stepId: string | null;
+  op?: EngineOperation;
 }
 export interface RoomState {
   id: string;

@@ -1,12 +1,10 @@
 import * as THREE from "three/webgpu";
-import type { Cell, Facility, Frame, NetworkEdge, RobotRole, Rover, WorldSnapshot } from "../../../packages/contracts/src/index.ts";
-import { HOPPERS, ROBOTS } from "../../../packages/contracts/src/index.ts";
+import type { Facility, Frame, NetworkEdge, RobotRole, Rover, RoverId, WorldSnapshot } from "../../../packages/contracts/src/index.ts";
 import { extraFacilitySites } from "./expansion.ts";
-import { type FleetLoop, hopLoops, roadLoops, sample } from "./fleet.ts";
 import { LunarModels, networkColor, roverColor } from "./world-models.ts";
 
 export type MapLayer = "surface" | "power" | "heat";
-export type Selection = { kind: "facility"; id: string } | { kind: "rover"; id: RobotRole };
+export type Selection = { kind: "facility"; id: string } | { kind: "rover"; id: RoverId };
 export type GraphicsState = {
   backend: "starting" | "webgpu" | "webgl" | "lost" | "error";
   detail: string | null;
@@ -19,7 +17,7 @@ export const startingGraphics: GraphicsState = { backend: "starting", detail: nu
 export interface MapMarkers {
   asset: HTMLElement;
   incident: HTMLElement;
-  rovers: Partial<Record<RobotRole, HTMLElement>>;
+  rovers: Partial<Record<RoverId, HTMLElement>>;
 }
 
 type FacilityVisual = {
@@ -54,8 +52,6 @@ type SwarmVisual = {
   lastAt: number;
 };
 
-type FleetUnit = { group: THREE.Group; hull?: THREE.Group; loop: FleetLoop; offset: number; speed: number };
-
 type RouteVisual = {
   kind: NetworkEdge["kind"];
   material: THREE.MeshBasicMaterial;
@@ -73,9 +69,6 @@ const HOP_HEIGHT = 0.42;
 /** The rover that releases small service bots around the facility it repairs. */
 const SWARM_ROLE: RobotRole = "THERMAL";
 const SWARM_SIZE = 5;
-/** Extra decorative units per role on the live campus, so the map shows five times the rovers. */
-const FLEET_PER_ROLE = 4;
-const FLEET_SPEED = 0.85;
 const routeId = (edge: NetworkEdge) => `${edge.kind}:${edge.from}:${edge.to}`;
 const shortestTurn = (radians: number) => Math.atan2(Math.sin(radians), Math.cos(radians));
 
@@ -101,9 +94,8 @@ export class WorldScene {
   private worldGroup = new THREE.Group();
   private assets: LunarModels | null = null;
   private facilities = new Map<string, FacilityVisual>();
-  private rovers = new Map<RobotRole, RoverVisual>();
+  private rovers = new Map<RoverId, RoverVisual>();
   private swarm: SwarmVisual | null = null;
-  private fleet: FleetUnit[] = [];
   private routes = new Map<string, RouteVisual>();
   private pickable: THREE.Object3D[] = [];
   private selectionTile: THREE.Group | null = null;
@@ -309,7 +301,7 @@ export class WorldScene {
       workRing.visible = false;
       group.add(workRing);
       group.position.set(rover.x, 0, rover.z);
-      group.userData.selection = { kind: "rover", id: rover.role } satisfies Selection;
+      group.userData.selection = { kind: "rover", id: rover.id } satisfies Selection;
 
       const station = new THREE.Group();
       const base = assets.point(workRing.material, 1);
@@ -323,7 +315,7 @@ export class WorldScene {
 
       this.worldGroup.add(group, station);
       this.pickable.push(group);
-      this.rovers.set(rover.role, {
+      this.rovers.set(rover.id, {
         group, payload, workRing, station, from: group.position.clone(), to: group.position.clone(), start: time, duration: 1,
         hull, flame, last: group.position.clone(), travelled: 0, lastMoveAt: 0,
       });
@@ -335,7 +327,6 @@ export class WorldScene {
       return bot;
     });
     this.swarm = { bots, site: null, lastSite: new THREE.Vector3(), blend: 0, lastAt: 0 };
-    if (!world.simulationId.includes("-base-")) this.addFleet(world, assets, extras);
 
     const network = new THREE.Group();
     this.worldGroup.add(network);
@@ -399,12 +390,12 @@ export class WorldScene {
   }
 
   private updateRover(rover: Rover, time: number, duration: number) {
-    const visual = this.rovers.get(rover.role);
+    const visual = this.rovers.get(rover.id);
     if (!visual) return;
     visual.station.visible = Boolean(rover.station);
     if (rover.station) visual.station.position.set(rover.station.x, 0, rover.station.z);
     visual.payload.visible = rover.cargo > 0;
-    if (rover.role === SWARM_ROLE && this.swarm) {
+    if (rover.id === SWARM_ROLE && this.swarm) {
       const site = rover.state === "working" && rover.targetId ? this.facilities.get(rover.targetId)?.group.position : undefined;
       this.swarm.site = site ? site.clone() : null;
       if (site) this.swarm.lastSite.copy(site);
@@ -603,7 +594,6 @@ export class WorldScene {
         if (visual.beacon.visible) visual.beacon.rotation.y = this.reducedMotion ? 0 : now / 680;
       }
       this.moveSwarm(now, simTime);
-      this.moveFleet();
       this.updateMarkers();
       this.renderer.render(this.scene, this.camera);
       if (this.frame) this.measure(now);
@@ -652,32 +642,6 @@ export class WorldScene {
       bot.rotation.y = -angle;
       bot.scale.setScalar(0.5 + 0.8 * reach);
     });
-  }
-
-  /** Decorative support units: client-only, not selectable, never part of the simulation. */
-  private addFleet(world: WorldSnapshot, assets: LunarModels, extras: readonly Cell[]) {
-    const blocked = [...world.facilities, ...extras, ...world.rovers.flatMap((rover) => (rover.station ? [rover.station] : []))];
-    ROBOTS.forEach((role, roleIndex) => {
-      const seed = 9001 + roleIndex * 97;
-      const loops = HOPPERS.has(role) ? hopLoops(world.gridSize, blocked, FLEET_PER_ROLE, seed) : roadLoops(world.roads, FLEET_PER_ROLE, seed);
-      loops.forEach((loop, index) => {
-        const { group, hull } = assets.rover(role);
-        group.traverse((object) => { object.raycast = () => {}; });
-        this.worldGroup.add(group);
-        this.fleet.push({ group, hull, loop, offset: loop.total * ((index * 0.37 + roleIndex * 0.11) % 1), speed: FLEET_SPEED * (0.85 + index * 0.08) });
-      });
-    });
-  }
-
-  private moveFleet() {
-    const clock = Date.now() / 1000;
-    for (const unit of this.fleet) {
-      const travelled = clock * unit.speed + unit.offset;
-      const { x, z, heading } = sample(unit.loop, travelled);
-      unit.group.position.set(x, 0, z);
-      unit.group.rotation.y = heading;
-      if (unit.hull) unit.hull.position.y = this.reducedMotion ? 0 : HOP_HEIGHT * Math.abs(Math.sin(Math.PI * travelled));
-    }
   }
 
   private measure(now: number) {
@@ -761,7 +725,6 @@ export class WorldScene {
     this.assets?.dispose();
     this.worldGroup.clear();
     this.swarm = null;
-    this.fleet = [];
     this.facilities.clear();
     this.rovers.clear();
     this.routes.clear();

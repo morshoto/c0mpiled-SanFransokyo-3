@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SEED, ROBOTS, TICK_SECONDS } from "../../contracts/src/index";
+import { ALL_ROBOTS, DEFAULT_SEED, ROBOTS, TICK_SECONDS } from "../../contracts/src/index";
 import type { EngineCommand, RecoveryPlan, RecoveryStep, RobotRole, WorldEvent } from "../../contracts/src/index";
 import {
   BATTERY_MAX_JOULES, HABITAT_WATTS, HOURLY_PRICE_USD, PART_PRICE_USD, PUMP_ID, SWITCHBOARD_ID, THERMAL_SHUTDOWN_K, WAREHOUSE_ID,
@@ -251,7 +251,7 @@ describe("local command execution", () => {
 
   it("runs the complete recovery from role stations and drives each rover back to its bay", () => {
     const initial = snapshot(createWorld(DEFAULT_SEED, "station-layout", true));
-    expect(new Set(initial.rovers.map(({ x, z }) => cellKey({ x, z }))).size).toBe(4);
+    expect(new Set(initial.rovers.map(({ x, z }) => cellKey({ x, z }))).size).toBe(ALL_ROBOTS.length);
     expect(initial.rovers.every(({ x, z, station }) => x === station?.x && z === station.z)).toBe(true);
     expect(snapshot(createWorld(DEFAULT_SEED, "legacy-layout")).rovers.every(({ station }) => !station)).toBe(true);
 
@@ -264,6 +264,27 @@ describe("local command execution", () => {
     advanceWorld(world, 200);
     const parked = snapshot(world).rovers;
     expect(parked.every(({ x, z, state, station }) => state === "at station" && x === station?.x && z === station.z)).toBe(true);
+  });
+
+  it("dispatches support rovers independently on roads and across regolith", () => {
+    const world = createWorld(DEFAULT_SEED, "support-fleet", true);
+    const roadMove = acceptCommand(world, {
+      commandId: "move-grid-2", simulationId: world.simulationId, role: "GRID", roverId: "GRID-2",
+      op: "move", targetId: "solar-1", authorization: { kind: "diagnostic" },
+    });
+    const hopMove = acceptCommand(world, {
+      commandId: "move-inspector-2", simulationId: world.simulationId, role: "INSPECTOR", roverId: "INSPECTOR-2",
+      op: "move", targetId: "compute-1", authorization: { kind: "diagnostic" },
+    });
+    expect(roadMove.accepted).toBe(true);
+    expect(hopMove.accepted).toBe(true);
+    const completed = new Set<string>();
+    for (let i = 0; i < 200 && completed.size < 2; i++) {
+      for (const event of advanceWorld(world)) {
+        if (event.type === "command.completed" && event.roverId) completed.add(event.roverId);
+      }
+    }
+    expect(completed).toEqual(new Set(["GRID-2", "INSPECTOR-2"]));
   });
 
   it("does not apply a remote assignment or commit a repair revoked while the rover works locally", () => {

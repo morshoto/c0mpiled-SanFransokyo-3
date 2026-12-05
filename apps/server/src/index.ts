@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import {
-  controlSchema, DEFAULT_SEED, ROBOTS, STREAM_PROTOCOL, type Bootstrap, type Control, type Draft,
-  type EngineCommand, type Mode, type Role, type RobotRole, type StreamTicket, type TestReport, type WorldEvent,
+  ALL_ROBOTS, controlSchema, DEFAULT_SEED, ROBOTS, ROLES, robotRoleOf, STREAM_PROTOCOL, SUPPORT_ROBOTS, type Bootstrap, type Control, type Draft,
+  type EngineCommand, type Mode, type Role, type RobotRole, type RoverId, type StreamTicket, type TestReport, type WorldEvent,
 } from "../../../packages/contracts/src/index.ts";
 import {
   acceptCommand, advanceWorld, createWorld, revokePlan, snapshot, THERMAL_RESUME_K,
@@ -31,9 +31,16 @@ const deny = (error: string): ToolResult => ({ ok: false, error });
 const MAX_SIM_TICKS = 9_000;
 const STATION_GRACE_TICKS = 150;
 
-function isRobot(role: Role): role is RobotRole {
-  return (ROBOTS as readonly Role[]).includes(role);
+function isRobot(role: Role): role is RoverId {
+  return (ALL_ROBOTS as readonly Role[]).includes(role);
 }
+
+const PATROL_FACILITIES: Record<RobotRole, readonly string[]> = {
+  GRID: ["solar-1", "solar-2", "battery-1", "battery-backup", "switchboard-1"],
+  THERMAL: ["compute-1", "compute-2", "radiator-1", "radiator-2", "pump-beta"],
+  CARGO: ["warehouse-1", "relay-1", "relay-2", "habitat-1", "compute-2"],
+  INSPECTOR: ["solar-1", "compute-1", "radiator-1", "warehouse-1", "relay-1", "habitat-1", "solar-2", "compute-2", "radiator-2", "relay-2"],
+};
 
 function equalSecret(candidate: string, secret: string): boolean {
   if (!secret || candidate.length !== secret.length) return false;
@@ -279,6 +286,7 @@ export class OrbitRoom extends DurableObject<Env> {
         for (const event of events) this.applyEvent(event);
         this.expireLeases();
         this.runWorkflow();
+        this.runFleetPatrol();
       }
       if (this.room.id !== thisRun) return;
       const world = snapshot(this.room.world);
@@ -307,7 +315,7 @@ export class OrbitRoom extends DurableObject<Env> {
   }
 
   private applyEvent(event: WorldEvent) {
-    this.log("world", event.type, event.message, event.role);
+    this.log("world", event.type, event.message, event.roverId ?? event.role);
     if (event.commandId) {
       const scope = this.room.commands[event.commandId];
       if (scope?.stepId && scope.planHash === this.room.plan?.hash && (event.type === "command.completed" || event.type === "command.failed")) {
@@ -370,45 +378,55 @@ export class OrbitRoom extends DurableObject<Env> {
       this.room.commands[command.commandId] = scope;
       this.room.actions.push({ tick: snapshot(this.room.world).tick, type: "command", command });
     }
-    this.log("agent", "Command accepted", command.op + " · " + command.targetId, command.role);
+    this.log("agent", "Command accepted", command.op + " · " + command.targetId, command.roverId ?? command.role);
     return good(receipt);
+  }
+
+  private moveToFacility(unit: RoverId, targetId: string, commandId: string): ToolResult {
+    if (!this.room.world.facilities.some((facility) => facility.id === targetId)) return deny("Unknown target facility.");
+    return this.issueEngineCommand({
+      commandId, simulationId: this.room.id, role: robotRoleOf(unit), roverId: unit, op: "move", targetId, authorization: { kind: "diagnostic" },
+    }, { role: unit, planHash: null, stepId: null, op: "move" });
   }
 
   private diagnose(role: Role, commandId: string): ToolResult {
     const current = snapshot(this.room.world);
-    if ((role !== "INSPECTOR" && role !== "THERMAL") || current.incident?.status !== "detected") return deny("No assigned field diagnosis is available.");
-    if (Object.values(this.room.commands).some((command) => !command.planHash)) return deny("Field diagnosis is in progress.");
+    const base = isRobot(role) ? robotRoleOf(role) : null;
+    if (!isRobot(role) || (base !== "INSPECTOR" && base !== "THERMAL") || current.incident?.status !== "detected") return deny("No assigned field diagnosis is available.");
+    if (Object.values(this.room.commands).some((command) => !command.planHash && command.op === "inspect")) return deny("Field diagnosis is in progress.");
     return this.issueEngineCommand({
-      commandId, simulationId: this.room.id, role, op: "inspect", targetId: current.incident.targetId, authorization: { kind: "diagnostic" },
-    }, { role, planHash: null, stepId: null });
+      commandId, simulationId: this.room.id, role: base, roverId: role, op: "inspect", targetId: current.incident.targetId, authorization: { kind: "diagnostic" },
+    }, { role, planHash: null, stepId: null, op: "inspect" });
   }
 
-  private claim(role: RobotRole, stepId: string): ToolResult {
+  private claim(unit: RoverId, stepId: string): ToolResult {
     const plan = this.room.plan;
     if (!plan || !this.room.speed) return deny("No executable runbook is available.");
     const current = snapshot(this.room.world);
-    const step = availableSteps(plan, current, role).find((candidate) => candidate.id === stepId);
+    const base = robotRoleOf(unit);
+    const step = availableSteps(plan, current, base).find((candidate) => candidate.id === stepId);
     const existing = this.room.leases[stepId];
-    if (!step && !(existing && existing.role === role && plan.steps[stepId] === "claimed")) return deny("Task is not available to your role.");
+    if (!step && !(existing && existing.role === unit && plan.steps[stepId] === "claimed")) return deny("Task is not available to your role.");
     if (existing) return good({ stepId, expiresAt: existing.expiresAt });
     const expiresAt = current.simTime + 18;
-    this.room.leases[stepId] = { role, expiresAt };
+    this.room.leases[stepId] = { role: unit, expiresAt };
     plan.steps[stepId] = "claimed";
-    this.log("agent", "Task claimed", stepId, role);
+    this.log("agent", "Task claimed", stepId, unit);
     return good({ stepId, expiresAt });
   }
 
-  private execute(role: RobotRole, stepId: string, commandId: string): ToolResult {
+  private execute(unit: RoverId, stepId: string, commandId: string): ToolResult {
     const plan = this.room.plan;
     const lease = this.room.leases[stepId];
     const current = snapshot(this.room.world);
-    if (!plan || lease?.role !== role || lease.expiresAt <= current.simTime || plan.steps[stepId] !== "claimed") return deny("Claim the task before executing it.");
+    if (!plan || lease?.role !== unit || lease.expiresAt <= current.simTime || plan.steps[stepId] !== "claimed") return deny("Claim the task before executing it.");
+    const base = robotRoleOf(unit);
     try {
-      const step = authorizeStep(plan, current, role, stepId);
+      const step = authorizeStep(plan, current, base, stepId);
       const result = this.issueEngineCommand({
-        commandId, simulationId: this.room.id, role, op: step.op, targetId: step.targetId,
+        commandId, simulationId: this.room.id, role: base, roverId: unit, op: step.op, targetId: step.targetId,
         authorization: { kind: "approved", planHash: plan.hash, stepId },
-      }, { role, planHash: plan.hash, stepId });
+      }, { role: unit, planHash: plan.hash, stepId, op: step.op });
       if (result.ok) plan.steps[stepId] = "running";
       return result;
     } catch (error) {
@@ -425,8 +443,9 @@ export class OrbitRoom extends DurableObject<Env> {
       this.seekDecision();
     }
     if (incident.status === "detected") {
+      const diagnosing = Object.values(this.room.commands).some((command) => !command.planHash && command.op === "inspect");
       if (this.room.mode === "LIVE AI") {
-        if (!Object.values(this.room.commands).some((command) => !command.planHash)) {
+        if (!diagnosing) {
           const key = incident.id + ":diagnose:" + this.room.toolRevision;
           this.enqueue("INSPECTOR", key, "A cooling anomaly requires field localization. Call diagnose to accept the safe inspection, then wait for the actual observation.");
           const inspector = this.getRole("INSPECTOR");
@@ -434,7 +453,7 @@ export class OrbitRoom extends DurableObject<Env> {
             this.enqueue("THERMAL", key, "Field diagnosis is still needed. Call diagnose if available.");
           }
         }
-      } else if (!Object.values(this.room.commands).some((command) => !command.planHash)) {
+      } else if (!diagnosing) {
         this.diagnose("INSPECTOR", "rules-" + incident.id + "-diagnosis");
       }
     }
@@ -500,7 +519,7 @@ export class OrbitRoom extends DurableObject<Env> {
         return;
       }
       for (const role of ROBOTS) {
-        if (Object.values(this.room.commands).some((command) => command.role === role)) continue;
+        if (Object.values(this.room.commands).some((command) => command.role === role && command.planHash !== null)) continue;
         const eligible = availableSteps(artifact, current, role);
         for (const step of eligible) artifact.steps[step.id] = "ready";
         const claimed = Object.entries(this.room.leases).find(([, lease]) => lease.role === role)?.[0];
@@ -516,6 +535,36 @@ export class OrbitRoom extends DurableObject<Env> {
           const result = this.execute(role, step, "rules-" + artifact.hash.slice(0, 16) + "-" + step);
           if (!result.ok) this.invalidatePlan("FAILED", result.error ?? "Rules execution failed.");
         }
+      }
+    }
+  }
+
+  private runFleetPatrol() {
+    if (!this.room.speed || this.room.mode === "REPLAY") return;
+    const current = snapshot(this.room.world);
+    if (current.incident?.status === "recovered" || this.room.plan?.phase === "VERIFYING") return;
+    const units: readonly RoverId[] = current.incident ? SUPPORT_ROBOTS : ALL_ROBOTS;
+    for (let index = 0; index < units.length; index += 1) {
+      const unit = units[index];
+      const simRover = this.room.world.rovers[unit];
+      if (simRover.task) continue;
+      const record = this.getRole(unit);
+      const due = record.nextPatrolTick ?? (3 + index * 2);
+      if (current.tick < due) continue;
+      const candidates = PATROL_FACILITIES[robotRoleOf(unit)];
+      if (this.room.mode === "LIVE AI") {
+        if (!this.env.OPENAI_API_KEY || record.job || (!record.providerId && record.failures > 0)) continue;
+        record.nextPatrolTick = current.tick + 55 + (index % 5) * 10;
+        const round = Math.floor(current.tick / 40);
+        this.enqueue(
+          unit,
+          `patrol:${unit}:${round}`,
+          `Routine campus patrol for ${unit} (${robotRoleOf(unit)}). Read context, pick a facility from ${candidates.join(", ")} (avoiding your current location), and call move_to_facility to patrol or stage there.`,
+        );
+      } else {
+        const pick = candidates[(Math.floor(current.tick / 45) + index) % candidates.length];
+        const result = this.moveToFacility(unit, pick, `rules-patrol-${unit}-${current.tick}`);
+        record.nextPatrolTick = current.tick + (result.ok ? 55 + (index % 5) * 10 : 15);
       }
     }
   }
@@ -661,7 +710,7 @@ export class OrbitRoom extends DurableObject<Env> {
   private launchJobs() {
     if (this.room.mode !== "LIVE AI" || !this.room.speed || !this.env.OPENAI_API_KEY) return;
     const state = this.room;
-    const limit = Math.max(1, Math.min(3, Number(this.env.AI_MAX_CONCURRENT) || 3));
+    const limit = Math.max(1, Math.min(12, Number(this.env.AI_MAX_CONCURRENT) || 8));
     for (const record of state.roles) {
       const job = record.job;
       if (this.activeJobs.size >= limit) break;
@@ -699,7 +748,7 @@ export class OrbitRoom extends DurableObject<Env> {
         record.status = "idle";
         record.detail = "Turn complete. Awaiting a city event.";
         record.job = null;
-        state.ai.detail = state.roles.filter((agent) => agent.providerId).length + " of 6 sessions connected.";
+        state.ai.detail = state.roles.filter((agent) => agent.providerId).length + " of " + ROLES.length + " sessions connected.";
         this.publish();
       }).catch((error) => {
         if (this.room !== state || record.job?.id !== job.id) return;
@@ -753,13 +802,14 @@ export class OrbitRoom extends DurableObject<Env> {
       const current = snapshot(this.room.world);
       return good({
         tick: current.tick, incident: current.incident, evidence: this.room.evidence, inventory: current.inventory,
+        rover: isRobot(role) ? current.rovers.find((entry) => entry.id === role) ?? null : null,
         facilities: current.facilities.map(({ id, kind }) => ({ id, kind })),
         operations: operationScopes(current),
         resumePrecondition: { field: "maxKelvin", op: "lte", value: THERMAL_RESUME_K },
         review: role === "REVIEWER" && artifact?.phase === "IN_REVIEW" && artifact.reportHash
           ? { reviewVersion: artifact.plan.version, planHash: artifact.hash, reportHash: artifact.reportHash } : null,
         artifact,
-        ready: artifact && isRobot(role) ? availableSteps(artifact, current, role) : [],
+        ready: artifact && isRobot(role) ? availableSteps(artifact, current, robotRoleOf(role)) : [],
       });
     }
     if (name === "submit_draft") {
@@ -787,6 +837,10 @@ export class OrbitRoom extends DurableObject<Env> {
       if (!artifact || !matchesReviewSelection(artifact, this.getRole(role).lastInputKey, parsed.data, false)) return deny("There is no matching artifact under review.");
       this.invalidatePlan("REVISION_REQUIRED", parsed.data.reason);
       return good({ planHash: artifact.hash });
+    }
+    if (name === "move_to_facility" && isRobot(role)) {
+      const parsed = toolSchemas.move_to_facility.safeParse(args);
+      return parsed.success ? this.moveToFacility(role, parsed.data.targetId, callId) : deny("A target facility ID is required.");
     }
     if (name === "diagnose" && toolSchemas.diagnose.safeParse(args).success) return this.diagnose(role, callId);
     if (name === "claim_task" && isRobot(role)) {
