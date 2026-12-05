@@ -90,4 +90,22 @@ describe("OrbitFoundryOrchestrator", () => {
     expect(afterReset.runbooks).toEqual([]);
     expect(afterReset.world.activeIncident).toBeNull();
   });
+
+  it("preserves agent thoughts and factory timeline in recentEvents even after 250 world ticks", async () => {
+    const orchestrator = new OrbitFoundryOrchestrator({
+      initialMode: "RULES",
+      autoStart: false,
+      respectThoughtDelays: false,
+    });
+
+    await orchestrator.triggerChaos("cooling_pump_failure");
+    for (let i = 0; i < 250; i++) {
+      orchestrator.stepTick();
+    }
+
+    const recent = orchestrator.getSnapshot().recentEvents;
+    expect(recent.some((e) => e.type === "incident.triggered")).toBe(true);
+    expect(recent.some((e) => e.type === "agent.thought")).toBe(true);
+    expect(recent.some((e) => e.type === "world.tick")).toBe(false);
+  });
 });
