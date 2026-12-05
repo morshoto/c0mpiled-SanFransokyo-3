@@ -1,4 +1,5 @@
-import type { RunbookStep } from "../domain/index.js";
+import { createFactoryToolHandlers } from "../agents/tools.js";
+import type { FieldAgentRole, RunbookStep } from "../domain/index.js";
 import type {
   AdapterDiagnosisOutput,
   AdapterPlanOutput,
@@ -164,30 +165,88 @@ export class RulesAgentAdapter implements FactoryAgentAdapter {
   readonly mode = "RULES" as const;
 
   async triage(ctx: TriageContext): Promise<AdapterTriageOutput> {
-    const temp = ctx.world.buildings.compute_block_a.temperatureC;
+    const tools = createFactoryToolHandlers({
+      agent: "PLANNER",
+      world: ctx.world,
+      incidentId: ctx.incident.incident_id,
+      constraints: ctx.constraints,
+      trace: ctx.trace,
+    });
+    const telemetry = tools.inspectBuildingTelemetry({
+      building_id: ctx.incident.target_building,
+    });
+    const temp = Number(
+      telemetry.details.temperatureC ?? ctx.world.buildings.compute_block_a.temperatureC
+    );
+    const handoffRoles: FieldAgentRole[] = ["THERMAL", "GRID", "CARGO"];
+    for (const role of handoffRoles) {
+      ctx.trace?.onHandoff?.({
+        from: "PLANNER",
+        to: role,
+        reason: `Dispatching ${role} specialist for ${ctx.incident.scenario_id}`,
+      });
+    }
+
     return {
       result: {
         urgency: "CRITICAL",
         probable_cause: "COOLING_LOOP",
         field_diagnosis_required: true,
+        handoff_roles: handoffRoles,
         summary: `Compute Block A over-temperature (${temp}°C) with GPU throttling detected. Immediate field diagnosis required.`,
       },
       thoughts: [
         {
           agent: "PLANNER",
-          message: `Triage classified incident as CRITICAL (COOLING_LOOP). Compute Block A at ${temp}°C; dispatching field diagnostics immediately.`,
+          message: `Triage classified incident as CRITICAL (COOLING_LOOP). Compute Block A at ${temp}°C; handing off to THERMAL, GRID, and CARGO.`,
         },
       ],
     };
   }
 
   async diagnose(ctx: DiagnosisContext): Promise<AdapterDiagnosisOutput> {
+    const thermalTools = createFactoryToolHandlers({
+      agent: "THERMAL",
+      world: ctx.world,
+      incidentId: ctx.incident.incident_id,
+      trace: ctx.trace,
+    });
+    const gridTools = createFactoryToolHandlers({
+      agent: "GRID",
+      world: ctx.world,
+      incidentId: ctx.incident.incident_id,
+      trace: ctx.trace,
+    });
+    const cargoTools = createFactoryToolHandlers({
+      agent: "CARGO",
+      world: ctx.world,
+      incidentId: ctx.incident.incident_id,
+      trace: ctx.trace,
+    });
+    const inspectorTools = createFactoryToolHandlers({
+      agent: "INSPECTOR",
+      world: ctx.world,
+      incidentId: ctx.incident.incident_id,
+      trace: ctx.trace,
+    });
+
+    thermalTools.inspectBuildingTelemetry({ building_id: "compute_block_a" });
+    const gridInfo = gridTools.inspectPowerGrid();
+    const warehouseInfo = cargoTools.inspectWarehouseInventory();
+    const cargoEta = cargoTools.estimateRoverEta({
+      role: "CARGO",
+      target_building: ctx.incident.target_building,
+    });
+    inspectorTools.inspectBuildingTelemetry({ building_id: "compute_block_a" });
+
     const temp = ctx.world.buildings.compute_block_a.temperatureC;
-    const batteryPct = ctx.world.powerGrid.batteryReservePct;
+    const batteryPct = gridInfo.battery_reserve_pct;
     return {
       result: {
         thermal_report: `Cooling pump B impeller seized on Compute Block A (${temp}°C). Spare pump replacement required.`,
-        grid_report: `Sub-circuit A live at ${ctx.world.buildings.compute_block_a.powerDrawKw} kW; must isolate before mechanical pump swap. Battery reserve at ${batteryPct}%.`,
+        grid_report: `Sub-circuit A live at ${ctx.world.buildings.compute_block_a.powerDrawKw} kW; must isolate before mechanical pump swap. Battery reserve at ${batteryPct}% (headroom ${gridInfo.breaker_headroom_kw} kW).`,
+        cargo_report: `Warehouse holds ${warehouseInfo.inventory.cooling_pump} cooling_pump spare(s) (risk=${warehouseInfo.stockout_risk}); CARGO ETA ~${cargoEta.estimated_ticks} ticks.`,
+        inspector_criteria: `Verify NOMINAL cooling pump, zero blackouts, and Compute Block A cooldown <= ${ctx.world.buildings.compute_block_a.safeResumeTempC}°C before full GPU resume.`,
         failed_component: "cooling_pump_b",
         requires_power_isolation: true,
         measured_temp_c: temp,
@@ -202,11 +261,28 @@ export class RulesAgentAdapter implements FactoryAgentAdapter {
           agent: "GRID",
           message: `Electrical bus check complete: Sub-circuit A can be safely isolated. Lunar battery reserve currently ${batteryPct}%.`,
         },
+        {
+          agent: "CARGO",
+          message: `Warehouse inventory verified: ${warehouseInfo.inventory.cooling_pump} spare pump(s) ready; estimated transit ~${cargoEta.estimated_ticks} ticks.`,
+        },
+        {
+          agent: "INSPECTOR",
+          message: `Clearance gates set: NOMINAL pump, zero blackouts, and thermal cooldown <= ${ctx.world.buildings.compute_block_a.safeResumeTempC}°C.`,
+        },
       ],
     };
   }
 
   async planRunbook(ctx: PlanContext): Promise<AdapterPlanOutput> {
+    const plannerTools = createFactoryToolHandlers({
+      agent: "PLANNER",
+      world: ctx.world,
+      incidentId: ctx.incident.incident_id,
+      constraints: ctx.constraints,
+      trace: ctx.trace,
+    });
+    plannerTools.inspectActiveConstraints();
+
     if (ctx.version === 1) {
       return {
         steps: buildCoolingRunbookV1(),
@@ -222,20 +298,32 @@ export class RulesAgentAdapter implements FactoryAgentAdapter {
       };
     }
 
+    const v2Steps = buildCoolingRunbookV2();
+    plannerTools.previewRunbookInSandbox({ steps: v2Steps });
+
     return {
-      steps: buildCoolingRunbookV2(),
+      steps: v2Steps,
       rationale:
         "Revision v2: addressed Reviewer findings by inserting CHECK_BATTERY_RESERVE and replacing FULL_REENERGIZE with STAGED_REENERGIZE (40% -> 75% -> 100%).",
       thoughts: [
         {
           agent: "PLANNER",
-          message: `Revising Runbook to v${ctx.version} based on Reviewer rejection: adding battery reserve verification and staged 40/75/100% power ramp.`,
+          message: `Revising Runbook to v${ctx.version} based on Reviewer rejection: previewed in Twin Sandbox with battery check and staged 40/75/100% power ramp.`,
         },
       ],
     };
   }
 
   async reviewRunbook(ctx: ReviewContext): Promise<AdapterReviewOutput> {
+    const reviewerTools = createFactoryToolHandlers({
+      agent: "REVIEWER",
+      world: ctx.world,
+      incidentId: ctx.incident.incident_id,
+      constraints: ctx.constraints,
+      trace: ctx.trace,
+    });
+    reviewerTools.inspectActiveConstraints();
+
     const policy = auditRunbookPolicy(ctx.runbook);
 
     if (!policy.approved) {

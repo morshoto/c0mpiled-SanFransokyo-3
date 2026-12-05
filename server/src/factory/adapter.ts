@@ -1,8 +1,10 @@
+import type { AgentTraceCallbacks } from "../agents/tools.js";
 import type {
   AgentRole,
   ExecutionMode,
   FieldDiagnosisResult,
   IncidentRecord,
+  OperatorConstraint,
   ReviewStatus,
   Runbook,
   RunbookStep,
@@ -41,12 +43,16 @@ export interface AdapterReviewOutput {
 export interface TriageContext {
   world: WorldState;
   incident: IncidentRecord;
+  constraints?: OperatorConstraint[];
+  trace?: AgentTraceCallbacks;
 }
 
 export interface DiagnosisContext {
   world: WorldState;
   incident: IncidentRecord;
   triage: TriageResult;
+  constraints?: OperatorConstraint[];
+  trace?: AgentTraceCallbacks;
 }
 
 export interface PlanContext {
@@ -57,6 +63,8 @@ export interface PlanContext {
   version: number;
   previousRunbook?: Runbook;
   previousFeedback?: ReviewStatus;
+  constraints?: OperatorConstraint[];
+  trace?: AgentTraceCallbacks;
 }
 
 export interface ReviewContext {
@@ -65,6 +73,8 @@ export interface ReviewContext {
   diagnosis: FieldDiagnosisResult;
   runbook: Runbook;
   sandboxResult: SandboxTestResult;
+  constraints?: OperatorConstraint[];
+  trace?: AgentTraceCallbacks;
 }
 
 export interface FactoryAgentAdapter {

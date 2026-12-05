@@ -6,9 +6,9 @@ import type {
 } from "../domain/index.js";
 import { cloneWorldState } from "./world.js";
 
-const ROBOT_SPEED_UNITS_PER_SEC = 5.0;
+export const ROBOT_SPEED_UNITS_PER_SEC = 5.0;
 const MAX_HISTORY_SAMPLES = 300;
-const SAFE_GRID_BREAKER_LIMIT_KW = 1350;
+export const SAFE_GRID_BREAKER_LIMIT_KW = 1350;
 
 export interface PowerSurgeCheckResult {
   inrushSurgeKw: number;

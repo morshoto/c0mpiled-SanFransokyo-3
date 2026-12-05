@@ -318,18 +318,47 @@ export const TriageResultSchema = z.object({
   probable_cause: z.string().min(1),
   field_diagnosis_required: z.boolean(),
   summary: z.string().min(1),
+  handoff_roles: z.array(FieldAgentRoleSchema).optional(),
 });
 export type TriageResult = z.infer<typeof TriageResultSchema>;
 
 export const FieldDiagnosisResultSchema = z.object({
   thermal_report: z.string().min(1),
   grid_report: z.string().min(1),
+  cargo_report: z.string().min(1).optional(),
+  inspector_criteria: z.string().min(1).optional(),
   failed_component: z.string().min(1),
   requires_power_isolation: z.boolean(),
   measured_temp_c: z.number(),
   measured_battery_reserve_pct: z.number(),
 });
 export type FieldDiagnosisResult = z.infer<typeof FieldDiagnosisResultSchema>;
+
+export const OperatorConstraintTypeSchema = z.enum([
+  "MIN_BATTERY_RESERVE_PCT",
+  "MAX_REENERGIZE_STAGE_PCT",
+  "REQUIRE_HUMAN_APPROVAL",
+  "PRIORITY_MODE",
+]);
+export type OperatorConstraintType = z.infer<
+  typeof OperatorConstraintTypeSchema
+>;
+
+export const OperatorPriorityModeSchema = z.enum([
+  "SAFETY_FIRST",
+  "REVENUE_FIRST",
+]);
+export type OperatorPriorityMode = z.infer<typeof OperatorPriorityModeSchema>;
+
+export const OperatorConstraintSchema = z.object({
+  id: z.string().min(1),
+  type: OperatorConstraintTypeSchema,
+  value: z.union([z.number(), z.boolean(), OperatorPriorityModeSchema]),
+  note: z.string().default(""),
+  created_at: z.string(),
+  created_by: z.enum(["OPERATOR", "COMMANDER_AGENT", "SYSTEM"]).default("OPERATOR"),
+});
+export type OperatorConstraint = z.infer<typeof OperatorConstraintSchema>;
 
 export const AgentStatusStateSchema = z.object({
   role: AgentRoleSchema,
@@ -343,6 +372,9 @@ export const FactoryEventTypeSchema = z.enum([
   "world.tick",
   "agent.status",
   "agent.thought",
+  "agent.tool_called",
+  "agent.tool_result",
+  "agent.handoff",
   "incident.triggered",
   "incident.resolved",
   "factory.stage",

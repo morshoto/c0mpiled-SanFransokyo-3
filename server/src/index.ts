@@ -7,6 +7,7 @@ import { OrbitFoundryOrchestrator } from "./orchestrator/index.js";
 export * from "./domain/index.js";
 export * from "./sim/index.js";
 export * from "./executor/index.js";
+export * from "./agents/index.js";
 export * from "./factory/index.js";
 export * from "./modes/index.js";
 export * from "./orchestrator/index.js";
