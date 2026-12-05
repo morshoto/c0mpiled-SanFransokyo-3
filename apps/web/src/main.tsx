@@ -9,6 +9,8 @@ import { classifyNotice, runFinished } from "./dashboard/telemetry.ts";
 import type { NoticeTone } from "./dashboard/telemetry.ts";
 import { DiagnosticsDrawer, FactoryDrawer } from "./Drawers.tsx";
 import { elapsed } from "./format.ts";
+import { IntroBriefing } from "./IntroBriefing.tsx";
+import { shouldShowIntro } from "./intro-state.ts";
 import { OperationsStream } from "./stream.ts";
 import { World } from "./World.tsx";
 import { startingGraphics } from "./world-scene.ts";
@@ -235,11 +237,18 @@ function App() {
   const [page, setPage] = useState<Page>("world");
   const [dashboardSection, setDashboardSection] = useState<DashboardSection>("overview");
   const [drawer, showDrawer] = useState<Drawer | null>(null);
+  const [showIntro, setShowIntro] = useState(() => shouldShowIntro(window.location.search));
+  const [introRun, setIntroRun] = useState(0);
   const [graphics, setGraphics] = useState(startingGraphics);
   const [attempt, setAttempt] = useState(0);
   const [selection, select] = useState<Selection | null>(null);
   const [focusSeq, setFocusSeq] = useState(0);
   const retryGraphics = () => setAttempt((value) => value + 1);
+  const replayIntro = useCallback(() => {
+    showDrawer(null);
+    setIntroRun((value) => value + 1);
+    setShowIntro(true);
+  }, []);
   const { frame } = state;
 
   useEffect(() => {
@@ -361,9 +370,11 @@ function App() {
           socketDetail={state.detail}
           graphics={graphics}
           retryGraphics={retryGraphics}
+          replayIntro={replayIntro}
           close={() => showDrawer(null)}
         />
       )}
+      {showIntro && <IntroBriefing key={introRun} onComplete={() => setShowIntro(false)} />}
     </>
   );
 }
