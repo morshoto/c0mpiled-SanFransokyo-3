@@ -7,6 +7,7 @@ import {
   SLO_BUDGET_SECONDS,
   classifyNotice,
   computeNetworkSummary,
+  computeRecoveryEconomics,
   computeSeriesStats,
   computeSloSummary,
   evaluateAlertPolicies,
@@ -208,5 +209,27 @@ describe("dashboard telemetry helpers", () => {
     done.replayAvailable = true;
     done.message = "Recovery evidence saved. Replay is available.";
     expect(classifyNotice(done)).toEqual({ tone: "success", action: "replay" });
+  });
+
+  it("computes lunar edge FRU payback and 24h avoided outage loss from comparison data", () => {
+    const base = makeFrame();
+    expect(computeRecoveryEconomics(base)).toBeNull();
+
+    const recovered = makeFrame();
+    recovered.comparison = {
+      outageSeconds: 96.2,
+      unservedHours: 4.2,
+      repairCostUsd: 4_800,
+      revenueDeltaUsd: 75.6,
+    };
+    const economics = computeRecoveryEconomics(recovered)!;
+    expect(economics.avoidedRevenueUsd).toBeCloseTo(75.6, 4);
+    expect(economics.avoidedCreditsUsd).toBeCloseTo(50.4, 4);
+    expect(economics.windowAvoidedLossUsd).toBeCloseTo(126.0, 4);
+    expect(economics.avoidedLossPerHourUsd).toBeGreaterThan(4_500);
+    expect(economics.avoided24hLossUsd).toBeGreaterThan(100_000);
+    expect(economics.paybackMinutes).toBeGreaterThan(45);
+    expect(economics.paybackMinutes).toBeLessThan(75);
+    expect(economics.roi24hMultiple).toBeGreaterThan(20);
   });
 });

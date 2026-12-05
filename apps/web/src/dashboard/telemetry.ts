@@ -1,5 +1,6 @@
 import { TICK_SECONDS } from "../../../../packages/contracts/src/index.ts";
 import type { Frame, HistoryPoint, NetworkKind } from "../../../../packages/contracts/src/index.ts";
+import { CREDIT_USD_PER_UNSERVED_HOUR } from "../../../../packages/sim/src/scenario.ts";
 import { celsius, integer, kw, kwh, one, pct, roleName, temperature, titleCase } from "../format.ts";
 
 // Thresholds aligned with packages/sim/src/scenario.ts and packages/sim/src/physics.ts
@@ -69,6 +70,45 @@ export interface NetworkSummary {
   label: string;
   active: number;
   total: number;
+}
+
+export interface RecoveryEconomics {
+  avoidedRevenueUsd: number;
+  avoidedCreditsUsd: number;
+  windowAvoidedLossUsd: number;
+  avoidedLossPerHourUsd: number;
+  avoided24hLossUsd: number;
+  repairCostUsd: number;
+  paybackMinutes: number | null;
+  roi24hMultiple: number | null;
+}
+
+export function computeRecoveryEconomics(frame: Frame): RecoveryEconomics | null {
+  const { comparison } = frame;
+  if (!comparison) return null;
+  const avoidedRevenueUsd = comparison.revenueDeltaUsd;
+  const avoidedCreditsUsd = comparison.unservedHours * CREDIT_USD_PER_UNSERVED_HOUR;
+  const windowAvoidedLossUsd = avoidedRevenueUsd + avoidedCreditsUsd;
+  const savedHours = comparison.outageSeconds / 3_600;
+  const avoidedLossPerHourUsd = savedHours > 0 ? windowAvoidedLossUsd / savedHours : 0;
+  const avoided24hLossUsd = avoidedLossPerHourUsd * 24;
+  const repairCostUsd = comparison.repairCostUsd;
+  const paybackMinutes = avoidedLossPerHourUsd > 0 && repairCostUsd > 0
+    ? (repairCostUsd / avoidedLossPerHourUsd) * 60
+    : null;
+  const roi24hMultiple = repairCostUsd > 0 && avoided24hLossUsd > 0
+    ? avoided24hLossUsd / repairCostUsd
+    : null;
+  return {
+    avoidedRevenueUsd,
+    avoidedCreditsUsd,
+    windowAvoidedLossUsd,
+    avoidedLossPerHourUsd,
+    avoided24hLossUsd,
+    repairCostUsd,
+    paybackMinutes,
+    roi24hMultiple,
+  };
 }
 
 export type TelemetryTone = "good" | "warn" | "alert" | "neutral";
@@ -250,14 +290,14 @@ export function evaluateAlertPolicies(frame: Frame): AlertPolicy[] {
       condition: `peak_temp >= ${one(THROTTLE_CELSIUS)} °C (warn ${one(WARNING_CELSIUS)} °C)`,
       currentValue: temperature(metrics.maxKelvin),
       thresholdValue: `${one(THROTTLE_CELSIUS)} °C`,
-      resource: hottestCompute ? `${hottestCompute.label} (${hottestCompute.id})` : "Compute halls",
+      resource: hottestCompute ? `${hottestCompute.label} (${hottestCompute.id})` : "Edge compute nodes",
       detail: peakC >= SHUTDOWN_CELSIUS
-        ? "Thermal shutdown threshold breached; compute loop suspended."
+        ? "Thermal shutdown threshold breached; edge compute loop suspended."
         : peakC >= THROTTLE_CELSIUS
-          ? "Thermal protection active; compute throttled to 31% capacity."
+          ? "Thermal protection active; edge compute throttled to 31% capacity."
           : peakC >= WARNING_CELSIUS
             ? "Approaching throttle threshold; monitor cooling conductance."
-            : "All compute loops within nominal thermal envelope.",
+            : "All edge compute loops within nominal thermal envelope.",
       triggeredAt: peakC >= WARNING_CELSIUS ? incidentTime : null,
       action: "factory",
     },
@@ -275,10 +315,10 @@ export function evaluateAlertPolicies(frame: Frame): AlertPolicy[] {
       thresholdValue: "85.0%",
       resource: `${integer(metrics.served)} / ${integer(metrics.demand)} units`,
       detail: metrics.demand > 0 && fulfillment < OUTAGE_SERVICE_FRACTION
-        ? `Service outage accruing (${one(metrics.outageSeconds)} s total); service credits active.`
+        ? `Service outage accruing (${one(metrics.outageSeconds)} s total); mission SLA credits active.`
         : metrics.demand > 0 && fulfillment < 0.97
-          ? "Partial demand shortfall detected across active enterprise contracts."
-          : "Customer contracts fulfilled above SLA threshold.",
+          ? "Partial demand shortfall detected across active lunar edge missions."
+          : "All lunar edge missions fulfilled above SLA threshold.",
       triggeredAt: metrics.demand > 0 && fulfillment < OUTAGE_SERVICE_FRACTION ? incidentTime : null,
       action: "factory",
     },

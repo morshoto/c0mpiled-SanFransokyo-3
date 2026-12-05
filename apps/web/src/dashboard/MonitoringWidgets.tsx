@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { TICK_SECONDS } from "../../../../packages/contracts/src/index.ts";
-import type { Frame, TraceEntry } from "../../../../packages/contracts/src/index.ts";
+import type { Frame, MissionContract, TraceEntry } from "../../../../packages/contracts/src/index.ts";
 import { celsius, elapsed, facilityKind, integer, kw, one, pct, roleDuty, roleName, temperature, titleCase } from "../format.ts";
 import {
   BATTERY_LOW_KWH,
@@ -14,6 +14,7 @@ import {
   fulfillmentTone,
 } from "./telemetry.ts";
 import type { AlertPolicy, AlertSeverity, SloSummary } from "./telemetry.ts";
+import type { Selection } from "../world-scene.ts";
 
 export function SectionGroup({
   title,
@@ -369,6 +370,7 @@ type SortColumn = "name" | "health" | "temp" | "power";
 
 interface InventoryRow {
   id: string;
+  selection: Selection;
   name: string;
   sub: string;
   kind: "facility" | "rover";
@@ -381,7 +383,15 @@ interface InventoryRow {
   coord: string;
 }
 
-export function ResourceInventoryWidget({ frame }: { frame: Frame }) {
+export function ResourceInventoryWidget({
+  frame,
+  selection,
+  onSelect,
+}: {
+  frame: Frame;
+  selection?: Selection | null;
+  onSelect?: (value: Selection) => void;
+}) {
   const [tab, setTab] = useState<InventoryTab>("all");
   const [query, setQuery] = useState("");
   const [sortBy, setSortBy] = useState<SortColumn>("health");
@@ -392,6 +402,7 @@ export function ResourceInventoryWidget({ frame }: { frame: Frame }) {
   const rows = useMemo<InventoryRow[]>(() => {
     const facilityRows: InventoryRow[] = frame.world.facilities.map((asset) => ({
       id: asset.id,
+      selection: { kind: "facility", id: asset.id },
       name: asset.label,
       sub: asset.id,
       kind: "facility",
@@ -406,6 +417,7 @@ export function ResourceInventoryWidget({ frame }: { frame: Frame }) {
 
     const roverRows: InventoryRow[] = frame.world.rovers.map((rover) => ({
       id: `rover-${rover.role.toLowerCase()}`,
+      selection: { kind: "rover", id: rover.role },
       name: `${roleName[rover.role]} Rover`,
       sub: roleDuty[rover.role],
       kind: "rover",
@@ -529,12 +541,43 @@ export function ResourceInventoryWidget({ frame }: { frame: Frame }) {
               const healthTone = row.health < 0.5 ? "alert" : row.health < 0.9 ? "warn" : "good";
               const tempC = row.kelvin !== null ? celsius(row.kelvin) : null;
               const tempTone = tempC !== null && tempC >= THROTTLE_CELSIUS ? "text-alert" : tempC !== null && tempC >= WARNING_CELSIUS ? "text-warn" : "";
+              const selected = Boolean(
+                selection
+                && selection.kind === row.selection.kind
+                && selection.id === row.selection.id,
+              );
+              const rowClass = [
+                row.abnormal ? "is-abnormal" : "",
+                selected ? "is-selected" : "",
+                onSelect ? "is-clickable" : "",
+              ].filter(Boolean).join(" ") || undefined;
               return (
-                <tr key={row.id} className={row.abnormal ? "is-abnormal" : undefined}>
+                <tr
+                  key={row.id}
+                  className={rowClass}
+                  aria-selected={onSelect ? selected : undefined}
+                  onClick={onSelect ? () => onSelect(row.selection) : undefined}
+                >
                   <td>
                     <div className="cm-res-name">
-                      <strong>{row.name}</strong>
-                      <small>{row.sub}</small>
+                      {onSelect ? (
+                        <button
+                          type="button"
+                          className="cm-row-select"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onSelect(row.selection);
+                          }}
+                        >
+                          <strong>{row.name}</strong>
+                          <small>{row.sub}</small>
+                        </button>
+                      ) : (
+                        <>
+                          <strong>{row.name}</strong>
+                          <small>{row.sub}</small>
+                        </>
+                      )}
                     </div>
                   </td>
                   <td className="cm-muted-cell">{row.category}</td>
@@ -664,6 +707,82 @@ export function LogsExplorerWidget({
       ) : (
         <p className="empty-copy">{entries.length ? "No log entries match your filter." : "Activity logs will stream here as the simulation runs."}</p>
       )}
+    </section>
+  );
+}
+
+const missionCategoryLabel: Record<MissionContract["category"], string> = {
+  robotics: "Robotics",
+  navigation: "Navigation",
+  science: "Science",
+  "life-support": "Life support",
+  relay: "Optical relay",
+  isru: "ISRU plant",
+};
+
+export function MissionWorkloadsWidget({ contracts }: { contracts: MissionContract[] }) {
+  const activeContracts = contracts.filter((contract) => contract.active);
+  const impactedCount = activeContracts.filter((contract) => contract.servedUnits + 0.01 < contract.demandUnits).length;
+
+  return (
+    <section className="panel cm-table-panel" aria-labelledby="cm-missions-heading">
+      <div className="cm-table-header">
+        <div>
+          <h3 id="cm-missions-heading">Lunar edge workloads</h3>
+          <span className="cm-table-sub">
+            {activeContracts.length} active missions · {impactedCount > 0 ? `${impactedCount} throttled or unserved` : "all meeting lunar edge SLA"}
+          </span>
+        </div>
+        <span className="technical">2.6s Earth RTT · local edge required</span>
+      </div>
+
+      <div className="cm-table-wrap">
+        <table className="cm-table">
+          <thead>
+            <tr>
+              <th>Status</th>
+              <th>Mission &amp; Earth-link constraint</th>
+              <th>Domain</th>
+              <th>Served / Demand</th>
+              <th>Fulfillment</th>
+            </tr>
+          </thead>
+          <tbody>
+            {activeContracts.length ? activeContracts.map((contract) => {
+              const ratio = contract.demandUnits > 0 ? contract.servedUnits / contract.demandUnits : 1;
+              const tone = fulfillmentTone(ratio);
+              const label = ratio >= 0.99 ? "Served" : ratio > 0 ? "Degraded" : "Interrupted";
+              return (
+                <tr key={contract.id} className={tone === "alert" ? "is-abnormal" : undefined}>
+                  <td>
+                    <span className={`cm-state-text tone-${tone}`}>
+                      <i className="status-dot" />
+                      {label}
+                    </span>
+                  </td>
+                  <td>
+                    <div className="cm-res-name">
+                      <strong>{contract.mission}</strong>
+                      <small>{contract.earthConstraint}</small>
+                    </div>
+                  </td>
+                  <td className="cm-muted-cell">{missionCategoryLabel[contract.category]}</td>
+                  <td className="cm-mono-cell">
+                    {one(contract.servedUnits)} / {integer(contract.demandUnits)} u
+                  </td>
+                  <td className={`cm-mono-cell ${tone === "alert" ? "text-alert" : tone === "warn" ? "text-warn" : ""}`}>
+                    {pct(ratio)}
+                  </td>
+                </tr>
+              );
+            }) : (
+              <tr>
+                <td colSpan={5} className="cm-empty-cell">No active lunar edge missions in this snapshot.</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }

@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { TICK_SECONDS } from "../../../packages/contracts/src/index.ts";
 import type { Frame } from "../../../packages/contracts/src/index.ts";
 import { available, celsius, elapsed, integer, kw, kwh, one, pct, recoveryTick, shortUsd, temperature, titleCase, usd } from "./format.ts";
-import { Readouts } from "./World.tsx";
+import { Readouts, RecoveryOperationsCard, RoverFleetCard, AssetInspectorPanel, TraceLog } from "./OperationsPanels.tsx";
+import type { Selection } from "./world-scene.ts";
 import {
   BATTERY_LOW_KWH,
   BATTERY_MAX_KWH,
@@ -12,6 +13,7 @@ import {
   THROTTLE_CELSIUS,
   TIME_WINDOWS,
   WARNING_CELSIUS,
+  computeRecoveryEconomics,
   computeSloSummary,
   evaluateAlertPolicies,
   extractChartAnnotations,
@@ -20,9 +22,16 @@ import {
 import type { TimeWindow } from "./dashboard/telemetry.ts";
 import { TimeSeriesWidget } from "./dashboard/TimeSeriesWidget.tsx";
 import type { ChartSeries, ChartThreshold } from "./dashboard/TimeSeriesWidget.tsx";
-import { AlertPoliciesWidget, LogsExplorerWidget, ResourceInventoryWidget, SectionGroup, SloAndGaugesStrip } from "./dashboard/MonitoringWidgets.tsx";
+import {
+  AlertPoliciesWidget,
+  LogsExplorerWidget,
+  MissionWorkloadsWidget,
+  ResourceInventoryWidget,
+  SectionGroup,
+  SloAndGaugesStrip,
+} from "./dashboard/MonitoringWidgets.tsx";
 
-type DashboardSection = "overview" | "metrics" | "alerts" | "infrastructure" | "logs";
+export type DashboardSection = "overview" | "metrics" | "alerts" | "infrastructure" | "logs";
 
 const computeSeries: ChartSeries[] = [
   { id: "served", label: "Served", color: "#8bd6b4", value: (metrics) => metrics.served },
@@ -89,9 +98,9 @@ function BusinessLedgerCard({ frame }: { frame: Frame }) {
       </div>
       <Readouts rows={[
         ["Booked revenue", usd(metrics.revenue)],
-        ["Repair parts", usd(metrics.partsCost)],
+        ["FRU spare parts", usd(metrics.partsCost)],
         ["Operating expenses", usd(metrics.operatingCost)],
-        ["Service credits", usd(metrics.serviceCredits)],
+        ["Mission SLA credits", usd(metrics.serviceCredits)],
         ["Revenue run-rate", `${shortUsd(annualRunRate)} / yr`],
       ]} />
     </section>
@@ -106,6 +115,7 @@ function RecoveryMetrics({ frame, openFactory }: { frame: Frame; openFactory: ()
   const incident = world.incident;
   const recovered = recoveryTick(frame);
   const recoveryTime = incident && recovered !== null ? `${one((recovered - incident.detectedTick) * TICK_SECONDS)} s` : "Unavailable";
+  const economics = computeRecoveryEconomics(frame);
   return (
     <section className="panel cm-summary-card" aria-labelledby="recovery-metrics-heading">
       <div className="panel-heading">
@@ -120,12 +130,14 @@ function RecoveryMetrics({ frame, openFactory }: { frame: Frame; openFactory: ()
         ["Runbook versions", integer(new Set([...previousPlans.map((version) => version.version), ...(plan ? [plan.plan.version] : [])]).size)],
         ["Review", approval ? `Approved (${approval.reviewer})` : plan?.phase === "REVISION_REQUIRED" ? "Revision requested" : "Pending"],
       ]} />
-      {comparison && (
+      {comparison && economics && (
         <div className="comparison">
           <h3>Protection-only delta</h3>
           <Readouts rows={[
             ["Outage saved", `${one(comparison.outageSeconds)} s`],
-            ["Revenue delta", usd(comparison.revenueDeltaUsd)],
+            ["Window loss avoided", usd(economics.windowAvoidedLossUsd)],
+            ["24h avoided loss", `${shortUsd(economics.avoided24hLossUsd)}${economics.roi24hMultiple ? ` (${one(economics.roi24hMultiple)}× FRU)` : ""}`],
+            ["FRU payback time", economics.paybackMinutes !== null ? `${one(economics.paybackMinutes)} min` : "Unavailable"],
           ]} />
         </div>
       )}
@@ -144,7 +156,7 @@ function ServiceAndAiCard({ frame, showDiagnostics }: { frame: Frame; showDiagno
       </div>
       <Readouts rows={[
         ["Capacity utilization", `${pct(utilization)} (${integer(metrics.capacity)} u)`],
-        ["Active contracts", `${integer(metrics.activeCustomers)} / ${integer(metrics.customerCount)}`],
+        ["Active missions", `${integer(metrics.activeCustomers)} / ${integer(metrics.customerCount)}`],
         ["Billable / unserved", `${one(metrics.billableHours)} / ${one(metrics.unservedHours)} u-h`],
         ["Protected habitat", <span className={metrics.protectedLoad ? "text-good" : "text-alert"}>{metrics.protectedLoad ? "Supplied" : "Unserved"}</span>],
         ["AI calls / errors", `${integer(frame.ai.calls)} / ${integer(frame.ai.errors)}`],
@@ -172,15 +184,24 @@ export function AiReadouts({ frame }: { frame: Frame }) {
 export function Dashboard({
   frame,
   active,
+  section,
+  setSection,
+  selection,
+  select,
+  locateInWorld,
   showDiagnostics,
   openFactory,
 }: {
   frame: Frame | null;
   active: boolean;
+  section: DashboardSection;
+  setSection: (section: DashboardSection) => void;
+  selection: Selection | null;
+  select: (value: Selection | null) => void;
+  locateInWorld: (value: Selection) => void;
   showDiagnostics: () => void;
   openFactory: () => void;
 }) {
-  const [section, setSection] = useState<DashboardSection>("overview");
   const [windowSec, setWindowSec] = useState<TimeWindow>("all");
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [pinnedTime, setPinnedTime] = useState<number | null>(null);
@@ -394,6 +415,22 @@ export function Dashboard({
           </SectionGroup>
 
           <SectionGroup
+            title="Field operations"
+            subtitle="Active recovery, autonomous crew, and runbook access"
+            action={<button type="button" className="text-button" onClick={() => setSection("infrastructure")}>Inspect assets →</button>}
+          >
+            <div className="cm-two-col">
+              <RecoveryOperationsCard frame={frame} openFactory={openFactory} locateInWorld={locateInWorld} />
+              <RoverFleetCard
+                frame={frame}
+                selection={selection}
+                select={select}
+                onInspectRover={() => setSection("infrastructure")}
+              />
+            </div>
+          </SectionGroup>
+
+          <SectionGroup
             title="Key metrics"
             subtitle="Hover to sync crosshair · click to pin timestamp"
             action={<button type="button" className="text-button" onClick={() => setSection("metrics")}>All 6 metrics →</button>}
@@ -406,12 +443,31 @@ export function Dashboard({
             </div>
           </SectionGroup>
 
-          <SectionGroup title="Operations & business" subtitle="Financial ledger, recovery state, and AI runtime">
+          <SectionGroup title="Operations & business" subtitle="Financial ledger, FRU payback, recovery state, and AI runtime">
             <div className="cm-three-col">
               <BusinessLedgerCard frame={frame} />
               <RecoveryMetrics frame={frame} openFactory={openFactory} />
               <ServiceAndAiCard frame={frame} showDiagnostics={showDiagnostics} />
             </div>
+          </SectionGroup>
+
+          {frame.world.contracts && frame.world.contracts.length > 0 && (
+            <SectionGroup
+              title="Lunar edge missions"
+              subtitle="Surface & deep-space workloads that cannot run on Earth cloud due to 2.6s RTT and downlink limits"
+            >
+              <MissionWorkloadsWidget contracts={frame.world.contracts} />
+            </SectionGroup>
+          )}
+
+          <SectionGroup
+            title="Mission activity"
+            subtitle="Recent simulation events"
+            action={<button type="button" className="text-button" onClick={() => setSection("logs")}>Open Logs Explorer →</button>}
+          >
+            <section className="panel activity-panel" aria-label="Mission activity">
+              <TraceLog entries={frame.trace} limit={6} />
+            </section>
           </SectionGroup>
         </div>
       )}
@@ -463,8 +519,19 @@ export function Dashboard({
 
       {section === "infrastructure" && (
         <div className="cm-stack">
-          <SectionGroup title="Campus inventory" subtitle={`${frame.world.facilities.length} facilities · ${frame.world.rovers.length} rovers`}>
-            <ResourceInventoryWidget frame={frame} />
+          <SectionGroup
+            title="Campus inventory & inspector"
+            subtitle={`${frame.world.facilities.length} facilities · ${frame.world.rovers.length} rovers · click any row to inspect`}
+          >
+            <div className="cm-infra-layout">
+              <ResourceInventoryWidget frame={frame} selection={selection} onSelect={select} />
+              <AssetInspectorPanel
+                frame={frame}
+                selection={selection}
+                select={select}
+                locateInWorld={locateInWorld}
+              />
+            </div>
           </SectionGroup>
 
           <SectionGroup title="Thermal & power trends">

@@ -16,7 +16,7 @@ export const BASES: readonly BaseSite[] = [
   { name: "Kepler Campus", lon: 0.38, lat: -0.42, note: "", tone: "good", transform: 0, drop: [] },
   { name: "Tranquility Yard", lon: 0.41, lat: 0.06, note: "Nominal", tone: "good", transform: 1, drop: ["battery-backup"] },
   {
-    name: "Copernicus Works", lon: -0.35, lat: 0.17, note: "Compute B warm", tone: "warn", transform: 2, drop: ["relay-2"],
+    name: "Copernicus Works", lon: -0.35, lat: 0.17, note: "Edge Node B warm", tone: "warn", transform: 2, drop: ["relay-2"],
     overrides: { "compute-2": { status: "warning", health: 0.9, kelvin: 336 }, "radiator-2": { status: "degraded", health: 0.72 } },
   },
   {

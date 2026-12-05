@@ -63,6 +63,16 @@ export interface Incident {
   contractIds: string[];
   observations: string[];
 }
+export type MissionCategory = "robotics" | "navigation" | "science" | "life-support" | "relay" | "isru";
+export interface MissionContract {
+  id: string;
+  mission: string;
+  category: MissionCategory;
+  earthConstraint: string;
+  demandUnits: number;
+  servedUnits: number;
+  active: boolean;
+}
 export interface WorldSnapshot {
   simulationId: string;
   seed: number;
@@ -76,6 +86,7 @@ export interface WorldSnapshot {
   network: NetworkEdge[];
   rovers: Rover[];
   metrics: Metrics;
+  contracts?: MissionContract[];
   incident: Incident | null;
   queuedIncidents: number;
   resourceVersions: Record<string, number>;

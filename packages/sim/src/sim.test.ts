@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_SEED, ROBOTS, TICK_SECONDS } from "../../contracts/src/index";
 import type { EngineCommand, RecoveryPlan, RecoveryStep, RobotRole, WorldEvent } from "../../contracts/src/index";
 import {
-  BATTERY_MAX_JOULES, HABITAT_WATTS, PART_PRICE_USD, PUMP_ID, SWITCHBOARD_ID, THERMAL_SHUTDOWN_K, WAREHOUSE_ID,
+  BATTERY_MAX_JOULES, HABITAT_WATTS, HOURLY_PRICE_USD, PART_PRICE_USD, PUMP_ID, SWITCHBOARD_ID, THERMAL_SHUTDOWN_K, WAREHOUSE_ID,
   acceptCommand, advanceWorld, createWorld, perturbWorld, registerPlan, revokePlan, snapshot,
 } from "./index";
 import type { WorldState } from "./index";
@@ -95,6 +95,12 @@ describe("fixed-step lunar physics", () => {
     expect(initial.cellMeters).toBe(8);
     expect(initial.metrics.served).toBe(301);
     expect(initial.metrics.revenue).toBe(0);
+    expect(initial.contracts?.filter(({ active }) => active)).toHaveLength(7);
+    expect(initial.contracts?.[0]).toMatchObject({
+      id: "contract-1",
+      mission: "Shackleton Ice-Mining Fleet",
+      category: "robotics",
+    });
     expect(createWorld(DEFAULT_SEED + 1, "fixed-world").hazards.ticks).not.toEqual(live.hazards.ticks);
     advanceWorld(live, 50);
     const clone: WorldState = JSON.parse(JSON.stringify(live));
@@ -121,7 +127,7 @@ describe("fixed-step lunar physics", () => {
     expect(unservedHours).toBeGreaterThan(0);
     expect(outageSeconds).toBeGreaterThan(100);
     expect(billableHours + unservedHours).toBeCloseTo(demand * 180 / 3_600, 9);
-    expect(revenue).toBeCloseTo(billableHours * 2, 9);
+    expect(revenue).toBeCloseTo(billableHours * HOURLY_PRICE_USD, 9);
     expect(cash).toBeCloseTo(revenue - operatingCost - partsCost - serviceCredits, 9);
   });
 
