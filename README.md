@@ -1,6 +1,13 @@
 # ORBIT FOUNDRY
 
-Operate a 32 × 32 lunar compute campus. Cooling failures reduce available compute and billed service. An isolated software factory turns field evidence into a tested recovery program. The recovery crew executes the approved program with real travel time, isolation, spare parts and verification.
+Operate a 32 × 32 **Lunar Edge & Power Outpost** supporting Artemis-era surface robotics, landing hazard radar, farside radio astronomy, habitat life support, and deep-space optical relays. Because a 2.6-second Earth–Moon round-trip latency and narrow downlinks make Earth cloud physically unusable for these workloads, local edge uptime is mission-critical.
+
+When a cooling fault threatens edge compute and mission SLAs, an isolated **Software Factory** turns field evidence into a tested recovery program. An autonomous 4-rover crew executes the approved program with real travel time, power isolation, modular Field Replaceable Unit (FRU) hot-swapping, and verification—making 5-year lunar hardware maintenance economically viable without human EVAs.
+
+## Why Moon & why autonomous FRU recovery
+
+- **Why lunar edge instead of Earth cloud**: Surface ice-mining fleets, terminal descent radar, ISRU oxygen plants, and farside radio correlators cannot tolerate 2.6 s Earth RTT or transmit raw sensor streams over Earth–Moon downlinks.
+- **Why autonomous modular maintenance**: Replacing entire spacecraft on a 3–5 year hardware cycle does not pencil out. Hot-swapping a pre-positioned **$4,800 cooling-pump FRU cartridge** via autonomous rovers avoids **~$4,715/hr** in lost mission revenue and SLA outage credits—paying back the spare module in **~61 minutes** and protecting **~$113K per 24 hours**.
 
 ## Run locally
 
@@ -29,9 +36,9 @@ To enable `LIVE AI`, provide a dedicated OpenAI project key with Managed Agents 
 
 ## How the demo works
 
-- **World** shows the actual WebGPU or WebGL2 backend, operating systems, heat, four rovers and current incident. Each rover starts at its own marked bay and drives back when its assignments are complete. Click a facility or rover, drag to pan, and use the camera controls to zoom or rotate.
+- **World** shows the Moon globe with five lunar edge sites, the actual WebGPU or WebGL2 backend, operating systems, heat, four rovers and current incident. Each rover starts at its own marked bay and drives back when its assignments are complete. Click a facility or rover, drag to pan, and use the camera controls to zoom or rotate.
 - **Factory** exposes the runbook version, test and approval hashes, delayed-part and closed-road checks, dependencies, and completion evidence.
-- **Dashboard** derives compute delivery, contracts, cost and revenue from the same simulation history. The protection-only comparison uses the same seed and clock. Its reported revenue delta is gross service revenue. Repair costs and operating cash are tracked separately.
+- **Dashboard** derives edge compute delivery, active lunar edge missions (with each mission's Earth-link constraint), SLA credits, FRU spare cost, and revenue from the same simulation history. The protection-only comparison uses the same seed and clock to report outage seconds saved, window loss avoided, 24-hour avoided outage loss, and FRU payback time.
 - **LIVE AI** uses six independent OpenAI Managed Agents sessions and typed Decisions evidence. **RULES** uses local decisions against the same command and approval boundary. **REPLAY** reapplies recorded commands and verifies the final world hash. Provider and graphics failures are visible in the console.
 
 ## Deployment shape
@@ -53,11 +60,11 @@ Capture a completed LIVE run at 1080p with its renderer indicator visible. Show 
 
 | Time | Capture |
 | --- | --- |
-| 0–12 s | Campus and healthy compute supply |
-| 12–25 s | Lost cooling, field inspection, rising heat and service throttling |
-| 25–45 s | Decisions evidence, typed runbook, test cases and independent review |
-| 45–70 s | Isolation, delivery, replacement, test power and field verification |
-| 70–85 s | Stable supply and measured business impact on Dashboard |
+| 0–12 s | Moon globe zoom into Kepler outpost and healthy lunar edge missions (ice mining, descent radar, farside array) |
+| 12–25 s | Lost cooling at Pump A, field inspection, rising heat and mission edge throttling |
+| 25–45 s | Decisions evidence, typed runbook, isolated perturbation tests and independent review |
+| 45–70 s | Power isolation, habitat reserve transfer, FRU delivery, cartridge hot-swap, test power and verification |
+| 70–85 s | Restored mission SLAs, 24-hour avoided outage loss and ~61-minute FRU payback on Dashboard |
 | 85–90 s | Recovery artifact and repository link |
 
-[SDK and runtime references](docs/sdk-references.md) · [GitHub repository](https://github.com/morshoto/c0mpiled-SanFransokyo-3)
+[Product overview](docs/overview.md) · [Lunar sector scenario](scenarios/lunar-sector.md) · [SDK and runtime references](docs/sdk-references.md) · [GitHub repository](https://github.com/morshoto/c0mpiled-SanFransokyo-3)

@@ -50,7 +50,7 @@ function Masthead({ page, setPage, state, openDiagnostics }: {
       <div className="masthead-inner">
         <div className="wordmark">
           <span className="brand-symbol" aria-hidden="true"><i /><b /></span>
-          <div><strong>ORBIT<span> FOUNDRY</span></strong><small>Lunar infrastructure</small></div>
+          <div><strong>ORBIT<span> FOUNDRY</span></strong><small>Lunar edge &amp; power outpost</small></div>
         </div>
         <div className="primary-tabs" role="tablist" aria-label="Operations workspaces">
           <button type="button" id="world-tab" role="tab" aria-selected={page === "world"} aria-controls="world-panel" tabIndex={page === "world" ? 0 : -1}
@@ -160,7 +160,7 @@ function App() {
       <main className="app-main" id="workspace">
         <div className="workspace-heading">
           <div><h1>{page === "world" ? "Surface operations" : "Operations dashboard"}</h1>
-            <p>{frame ? `${modeDescription[frame.mode]} · ${elapsed(frame.world.simTime)}` : "Awaiting the mission feed"}{frame && !state.operator ? " · Observer access" : ""}</p></div>
+            <p>{frame ? `${modeDescription[frame.mode]} · Earth link 2.6s RTT · ${elapsed(frame.world.simTime)}` : "Awaiting the mission feed"}{frame && !state.operator ? " · Observer access" : ""}</p></div>
           <TimeControls state={state} />
         </div>
         {state.detail && <div className="notice notice-alert" role="status">

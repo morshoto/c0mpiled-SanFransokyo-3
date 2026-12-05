@@ -12,6 +12,7 @@ import {
   THROTTLE_CELSIUS,
   TIME_WINDOWS,
   WARNING_CELSIUS,
+  computeRecoveryEconomics,
   computeSloSummary,
   evaluateAlertPolicies,
   extractChartAnnotations,
@@ -20,7 +21,14 @@ import {
 import type { TimeWindow } from "./dashboard/telemetry.ts";
 import { TimeSeriesWidget } from "./dashboard/TimeSeriesWidget.tsx";
 import type { ChartSeries, ChartThreshold } from "./dashboard/TimeSeriesWidget.tsx";
-import { AlertPoliciesWidget, LogsExplorerWidget, ResourceInventoryWidget, SectionGroup, SloAndGaugesStrip } from "./dashboard/MonitoringWidgets.tsx";
+import {
+  AlertPoliciesWidget,
+  LogsExplorerWidget,
+  MissionWorkloadsWidget,
+  ResourceInventoryWidget,
+  SectionGroup,
+  SloAndGaugesStrip,
+} from "./dashboard/MonitoringWidgets.tsx";
 
 type DashboardSection = "overview" | "metrics" | "alerts" | "infrastructure" | "logs";
 
@@ -89,9 +97,9 @@ function BusinessLedgerCard({ frame }: { frame: Frame }) {
       </div>
       <Readouts rows={[
         ["Booked revenue", usd(metrics.revenue)],
-        ["Repair parts", usd(metrics.partsCost)],
+        ["FRU spare parts", usd(metrics.partsCost)],
         ["Operating expenses", usd(metrics.operatingCost)],
-        ["Service credits", usd(metrics.serviceCredits)],
+        ["Mission SLA credits", usd(metrics.serviceCredits)],
         ["Revenue run-rate", `${shortUsd(annualRunRate)} / yr`],
       ]} />
     </section>
@@ -106,6 +114,7 @@ function RecoveryMetrics({ frame, openFactory }: { frame: Frame; openFactory: ()
   const incident = world.incident;
   const recovered = recoveryTick(frame);
   const recoveryTime = incident && recovered !== null ? `${one((recovered - incident.detectedTick) * TICK_SECONDS)} s` : "Unavailable";
+  const economics = computeRecoveryEconomics(frame);
   return (
     <section className="panel cm-summary-card" aria-labelledby="recovery-metrics-heading">
       <div className="panel-heading">
@@ -120,12 +129,14 @@ function RecoveryMetrics({ frame, openFactory }: { frame: Frame; openFactory: ()
         ["Runbook versions", integer(new Set([...previousPlans.map((version) => version.version), ...(plan ? [plan.plan.version] : [])]).size)],
         ["Review", approval ? `Approved (${approval.reviewer})` : plan?.phase === "REVISION_REQUIRED" ? "Revision requested" : "Pending"],
       ]} />
-      {comparison && (
+      {comparison && economics && (
         <div className="comparison">
           <h3>Protection-only delta</h3>
           <Readouts rows={[
             ["Outage saved", `${one(comparison.outageSeconds)} s`],
-            ["Revenue delta", usd(comparison.revenueDeltaUsd)],
+            ["Window loss avoided", usd(economics.windowAvoidedLossUsd)],
+            ["24h avoided loss", `${shortUsd(economics.avoided24hLossUsd)}${economics.roi24hMultiple ? ` (${one(economics.roi24hMultiple)}× FRU)` : ""}`],
+            ["FRU payback time", economics.paybackMinutes !== null ? `${one(economics.paybackMinutes)} min` : "Unavailable"],
           ]} />
         </div>
       )}
@@ -144,7 +155,7 @@ function ServiceAndAiCard({ frame, showDiagnostics }: { frame: Frame; showDiagno
       </div>
       <Readouts rows={[
         ["Capacity utilization", `${pct(utilization)} (${integer(metrics.capacity)} u)`],
-        ["Active contracts", `${integer(metrics.activeCustomers)} / ${integer(metrics.customerCount)}`],
+        ["Active missions", `${integer(metrics.activeCustomers)} / ${integer(metrics.customerCount)}`],
         ["Billable / unserved", `${one(metrics.billableHours)} / ${one(metrics.unservedHours)} u-h`],
         ["Protected habitat", <span className={metrics.protectedLoad ? "text-good" : "text-alert"}>{metrics.protectedLoad ? "Supplied" : "Unserved"}</span>],
         ["AI calls / errors", `${integer(frame.ai.calls)} / ${integer(frame.ai.errors)}`],
@@ -406,13 +417,22 @@ export function Dashboard({
             </div>
           </SectionGroup>
 
-          <SectionGroup title="Operations & business" subtitle="Financial ledger, recovery state, and AI runtime">
+          <SectionGroup title="Operations & business" subtitle="Financial ledger, FRU payback, recovery state, and AI runtime">
             <div className="cm-three-col">
               <BusinessLedgerCard frame={frame} />
               <RecoveryMetrics frame={frame} openFactory={openFactory} />
               <ServiceAndAiCard frame={frame} showDiagnostics={showDiagnostics} />
             </div>
           </SectionGroup>
+
+          {frame.world.contracts && frame.world.contracts.length > 0 && (
+            <SectionGroup
+              title="Lunar edge missions"
+              subtitle="Surface & deep-space workloads that cannot run on Earth cloud due to 2.6s RTT and downlink limits"
+            >
+              <MissionWorkloadsWidget contracts={frame.world.contracts} />
+            </SectionGroup>
+          )}
         </div>
       )}
 
