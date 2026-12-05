@@ -4,6 +4,8 @@ import type { HistoryPoint, Metrics } from "../../../../packages/contracts/src/i
 import { elapsed } from "../format.ts";
 import { computeSeriesStats, findNearestHistoryIndex } from "./telemetry.ts";
 import type { ChartAnnotation } from "./telemetry.ts";
+import { shapeSeries } from "./signal.ts";
+import type { SignalShape } from "./signal.ts";
 
 export interface ChartSeries {
   id: string;
@@ -12,6 +14,13 @@ export interface ChartSeries {
   value: (metrics: Metrics) => number;
   dashed?: boolean;
   fill?: boolean;
+  /** Display-only telemetry shaping (lag, noise, uneven accrual). */
+  signal?: SignalShape;
+}
+
+function seriesValues(item: ChartSeries, history: HistoryPoint[]): number[] {
+  const raw = history.map((point) => item.value(point.metrics));
+  return item.signal ? shapeSeries(item.id, history, raw, item.signal) : raw;
 }
 
 export interface ChartThreshold {
@@ -298,7 +307,7 @@ export function TimeSeriesWidget({
   }, [series, hiddenIds]);
 
   const sampled = useMemo(
-    () => visibleSeries.map((item) => history.map((point) => item.value(point.metrics))),
+    () => visibleSeries.map((item) => seriesValues(item, history)),
     [visibleSeries, history],
   );
 
@@ -306,7 +315,7 @@ export function TimeSeriesWidget({
     () => series.map((item) => ({
       item,
       hidden: hiddenIds.includes(item.id),
-      stats: computeSeriesStats(history.map((point) => item.value(point.metrics))),
+      stats: computeSeriesStats(seriesValues(item, history)),
     })),
     [series, history, hiddenIds],
   );
@@ -437,10 +446,10 @@ export function TimeSeriesWidget({
                 <span>{elapsed(activePoint.time)}</span>
                 {isPinned && <span className="cm-pin-tag">PINNED</span>}
               </div>
-              {visibleSeries.map((item) => (
+              {visibleSeries.map((item, seriesIndex) => (
                 <div className="cm-tooltip-row" key={item.id}>
                   <span><i style={{ backgroundColor: item.color }} />{item.label}</span>
-                  <strong>{format(item.value(activePoint.metrics))}</strong>
+                  <strong>{format(sampled[seriesIndex]?.[activeIndex] ?? item.value(activePoint.metrics))}</strong>
                 </div>
               ))}
               {nearbyAnnotation && (
