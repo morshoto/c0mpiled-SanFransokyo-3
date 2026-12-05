@@ -194,10 +194,11 @@ interface DiagnosticsProps {
   socketDetail: string | null;
   graphics: GraphicsState;
   retryGraphics: () => void;
+  replayIntro?: () => void;
   close: () => void;
 }
 
-export function DiagnosticsDrawer({ frame, operator, connection, socketDetail, graphics, retryGraphics, close }: DiagnosticsProps) {
+export function DiagnosticsDrawer({ frame, operator, connection, socketDetail, graphics, retryGraphics, replayIntro, close }: DiagnosticsProps) {
   const sessionCount = frame?.roles.filter((role) => Boolean(role.session)).length;
   return (
     <Drawer name="Diagnostics" description="Transport, renderer and dedicated agent sessions" close={close}>
@@ -210,6 +211,11 @@ export function DiagnosticsDrawer({ frame, operator, connection, socketDetail, g
           ["Replay", frame?.replayAvailable ? "Available" : "Unavailable"],
         ]} />
         {socketDetail && <p className="formula text-alert">{socketDetail}</p>}
+        {replayIntro && (
+          <button type="button" className="secondary-button" style={{ marginTop: 10 }} onClick={replayIntro}>
+            Replay mission briefing
+          </button>
+        )}
       </DrawerSection>
       <DrawerSection title="Graphics">
         <Readouts rows={[

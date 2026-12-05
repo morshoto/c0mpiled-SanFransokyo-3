@@ -16,7 +16,7 @@ test("two viewers share a city, deterministic recovery and verified replay", asy
       });
     });
   }
-  await Promise.all([first.goto("/"), second.goto("/")]);
+  await Promise.all([first.goto("/?skipIntro=1"), second.goto("/?skipIntro=1")]);
   await expect(first.getByRole("tab", { name: "World" })).toBeVisible();
   await second.getByRole("tab", { name: "Dashboard" }).click();
   await expect(second.getByRole("tab", { name: "Dashboard" })).toHaveAttribute("aria-selected", "true");
@@ -62,10 +62,19 @@ test("two viewers share a city, deterministic recovery and verified replay", asy
   }, { timeout: 80_000, intervals: [500, 1000] }).toBe("Replay matched the recorded physical and financial state.");
 });
 
+test("displays the mission briefing intro on load and transitions into the World console", async ({ page }) => {
+  await page.goto("/");
+  const dialog = page.getByRole("dialog", { name: "Mission briefing" });
+  await expect(dialog).toBeVisible();
+  await page.getByRole("button", { name: /Skip briefing/i }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("tab", { name: "World" })).toBeVisible();
+});
+
 test("a stream ticket works once and direct controls require the gateway", async ({ page, request }) => {
   const response = await request.post("/api/ws-ticket");
   const ticket: StreamTicket = await response.json();
-  await page.goto("/");
+  await page.goto("/?skipIntro=1");
   const connects = await page.evaluate(async ({ url, token }) => {
     const connect = () => new Promise<boolean>((resolve) => {
       const socket = new WebSocket(url, ["orbit.v1", token]);
