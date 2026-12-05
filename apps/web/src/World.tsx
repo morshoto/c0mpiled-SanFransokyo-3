@@ -201,14 +201,18 @@ function Viewport({ active, frame, stream, graphics, setGraphics, attempt, retry
           <span className="map-pin asset-pin" ref={selectedMarker} hidden>{facility?.id ?? (shownSelection?.kind === "rover" ? roleName[shownSelection.id] : "")}</span>
           <span className="map-pin incident-pin" ref={incidentMarker} hidden><b>!</b> {incidentAsset?.id ?? incident?.targetId}</span>
           {ROBOTS.map((role) => {
-            const bubble = workBubble(shownWorld?.rovers.find((rover) => rover.role === role), frame);
+            const bubble = roverBubble(shownWorld?.rovers.find((rover) => rover.role === role), frame, shownWorld?.facilities);
             return (
               <span key={role} className="map-pin rover-pin" style={roleStyle(role)} data-pin-text={role.slice(0, 1)} hidden ref={(node) => {
                 if (node) roverMarkers.current[role] = node;
                 else delete roverMarkers.current[role];
               }}>
                 {role.slice(0, 1)}
-                {bubble && <span className="rover-bubble">{bubble}<span className="rover-bubble-dots" /></span>}
+                {bubble && (
+                  <span className={`rover-bubble is-${bubble.tone}`}>
+                    {bubble.text}{bubble.tone === "work" && <span className="rover-bubble-dots" />}
+                  </span>
+                )}
               </span>
             );
           })}
@@ -334,10 +338,26 @@ const workVerb: Record<string, string> = {
 
 const roleVerb: Record<RobotRole, string> = { GRID: "Isolating", THERMAL: "Fixing", CARGO: "Loading parts", INSPECTOR: "Inspecting" };
 
-function workBubble(rover: Rover | undefined, frame: Frame | null | undefined) {
-  if (rover?.state !== "working") return null;
-  const op = roverStep(rover, frame)?.op;
-  return (op && workVerb[op]) || roleVerb[rover.role];
+type Bubble = { text: string; tone: "work" | "travel" | "wait" | "alert" };
+
+const waitText: Record<string, string> = {
+  "awaiting part": "Waiting for parts", "waiting for site lease": "Waiting for site access", "waiting for route": "Road closed · waiting",
+};
+
+function roverBubble(rover: Rover | undefined, frame: Frame | null | undefined, facilities: Facility[] | undefined): Bubble | null {
+  if (!rover) return null;
+  if (rover.state === "working") {
+    const op = roverStep(rover, frame)?.op;
+    return { text: (op && workVerb[op]) || roleVerb[rover.role], tone: "work" };
+  }
+  if (rover.state === "moving" || rover.state === "assigned") {
+    if (!rover.taskId) return null;
+    const target = facilities?.find((asset) => asset.id === rover.targetId)?.label;
+    return { text: target ? `Heading to ${target}` : "On the way", tone: "travel" };
+  }
+  if (waitText[rover.state]) return { text: waitText[rover.state], tone: "wait" };
+  if (rover.state === "blocked") return { text: "Blocked", tone: "alert" };
+  return null;
 }
 
 function RoverDetail({ rover, frame }: { rover: Rover; frame: Frame }) {

@@ -167,6 +167,12 @@ button { -webkit-tap-highlight-color: transparent; }
 .rover-pin { color: var(--rover-color); font-size: .6rem; padding: 2px 4px; }
 .rover-bubble { position: absolute; left: 50%; bottom: calc(100% + 7px); transform: translateX(-50%); padding: 3px 7px; border: 1px solid var(--rover-color); border-radius: 9px; background: #f2ede4; color: #171e24; font: 600 .66rem/1.2 var(--font); text-transform: none; letter-spacing: 0; white-space: nowrap; box-shadow: 0 2px 8px #0b0d10a8; }
 .rover-bubble::after { content: ""; position: absolute; top: 100%; left: 50%; width: 6px; height: 6px; background: #f2ede4; border-right: 1px solid var(--rover-color); border-bottom: 1px solid var(--rover-color); transform: translate(-50%, -3px) rotate(45deg); }
+.rover-bubble.is-travel, .rover-bubble.is-wait, .rover-bubble.is-alert { background: #171e24; color: #d9d3c7; font-weight: 500; }
+.rover-bubble.is-travel::after, .rover-bubble.is-wait::after, .rover-bubble.is-alert::after { background: #171e24; }
+.rover-bubble.is-wait { border-color: #e0a84f; color: #f3d39c; }
+.rover-bubble.is-wait::after { border-color: #e0a84f; }
+.rover-bubble.is-alert { border-color: var(--alert); color: #ffc2b5; background: #30201e; }
+.rover-bubble.is-alert::after { border-color: var(--alert); background: #30201e; }
 .rover-bubble-dots { display: inline-block; width: 1.1em; text-align: left; }
 .rover-bubble-dots::after { content: "…"; animation: rover-dots 1.2s steps(4, end) infinite; }
 @keyframes rover-dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75%, 100% { content: "..."; } }
