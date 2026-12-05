@@ -1,11 +1,13 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { KeyboardEvent, ReactNode } from "react";
+import type { KeyboardEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { MODES } from "../../../packages/contracts/src/index.ts";
 import type { Frame, Mode } from "../../../packages/contracts/src/index.ts";
 import { Dashboard } from "./Dashboard.tsx";
+import { classifyNotice, runFinished } from "./dashboard/telemetry.ts";
+import type { NoticeTone } from "./dashboard/telemetry.ts";
 import { DiagnosticsDrawer, FactoryDrawer } from "./Drawers.tsx";
-import { elapsed, integer, pct, shortUsd } from "./format.ts";
+import { elapsed } from "./format.ts";
 import { OperationsStream } from "./stream.ts";
 import { World } from "./World.tsx";
 import { startingGraphics } from "./world-scene.ts";
@@ -25,9 +27,12 @@ const connectionLabel: Record<TelemetryState["connection"], string> = {
   online: "Telemetry online", connecting: "Connecting", reconnecting: "Reconnecting", offline: "Telemetry offline",
 };
 
-function runFinished(frame: Frame | null) {
-  return frame?.speed === 0 && /recovery evidence saved|run window ended|replay matched/i.test(frame.message ?? "");
-}
+const noticeSymbol: Record<NoticeTone, string> = {
+  success: "✓",
+  alert: "!",
+  warning: "▲",
+  info: "•",
+};
 
 function Masthead({ page, setPage, state, openDiagnostics }: {
   page: Page; setPage: (page: Page) => void; state: TelemetryState; openDiagnostics: () => void;
@@ -63,32 +68,32 @@ function Masthead({ page, setPage, state, openDiagnostics }: {
   );
 }
 
-function Metric({ name, value, note, ratio }: { name: string; value: ReactNode; note?: ReactNode; ratio?: number }) {
+function SemanticNoticeBanner({
+  frame,
+  canReplay,
+  openFactory,
+  startReplay,
+}: {
+  frame: Frame;
+  canReplay: boolean;
+  openFactory: () => void;
+  startReplay: () => void;
+}) {
+  if (!frame.message) return null;
+  const { tone, action } = classifyNotice(frame);
   return (
-    <div className="mission-metric">
-      <span className="metric-name">{name}</span>
-      <strong>{value}</strong>
-      <span className="metric-note">{note}</span>
-      {ratio !== undefined && <span className="metric-meter" aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(1, ratio)) * 100}%` }} /></span>}
+    <div className={`notice notice-${tone}`} role="status">
+      <span className="notice-content">
+        <span className="notice-icon" aria-hidden="true">{noticeSymbol[tone]}</span>
+        <span>{frame.message}</span>
+      </span>
+      {action === "factory" && (
+        <button type="button" className="notice-action" onClick={openFactory}>Open Factory ↗</button>
+      )}
+      {action === "replay" && canReplay && (
+        <button type="button" className="notice-action" onClick={startReplay}>Run Replay</button>
+      )}
     </div>
-  );
-}
-
-function MissionMetrics({ frame }: { frame: Frame | null }) {
-  const metrics = frame?.world.metrics;
-  const fulfilled = metrics && metrics.demand > 0 ? metrics.served / metrics.demand : undefined;
-  return (
-    <section className="mission-metrics" aria-label="Mission telemetry">
-      <Metric name="Service delivered" ratio={fulfilled} value={fulfilled === undefined ? "—" : <span className={fulfilled > 0.97 ? "text-good" : "text-warn"}>{pct(fulfilled)}</span>}
-        note={metrics ? (metrics.demand > 0 ? "Share of requested compute" : "No service demand") : "Share of requested compute"} />
-      <Metric name="Enterprise customers" value={metrics ? integer(metrics.customerCount) : "—"}
-        note={metrics ? `${integer(metrics.activeCustomers)} active` : "Contracts"} />
-      <Metric name="Compute delivered" value={metrics ? integer(metrics.served) : "—"}
-        note={metrics ? `of ${integer(metrics.demand)} requested units` : "Accelerator-equivalent units"} />
-      <Metric name="Accrued revenue" value={metrics ? shortUsd(metrics.revenue) : "—"} note="Usage billed · USD" />
-      <Metric name="Simulation time" value={frame ? elapsed(frame.world.simTime) : "—"}
-        note={frame ? (runFinished(frame) ? "Run complete" : frame.speed === 0 ? (frame.world.tick === 0 ? "Ready to start" : "Paused") : `Running at ${frame.speed}×`) : "Mission clock"} />
-    </section>
   );
 }
 
@@ -146,6 +151,8 @@ function App() {
     return telemetry.stop;
   }, []);
 
+  const canReplay = Boolean(frame?.replayAvailable && state.operator && state.connection === "online" && !state.busy);
+
   return (
     <>
       <a href="#workspace" className="skip-link">Skip to operations</a>
@@ -153,19 +160,25 @@ function App() {
       <main className="app-main" id="workspace">
         <div className="workspace-heading">
           <div><h1>{page === "world" ? "Surface operations" : "Operations dashboard"}</h1>
-            <p>{frame ? modeDescription[frame.mode] : "Awaiting the mission feed"}{frame && !state.operator ? " · Observer access" : ""}</p></div>
+            <p>{frame ? `${modeDescription[frame.mode]} · ${elapsed(frame.world.simTime)}` : "Awaiting the mission feed"}{frame && !state.operator ? " · Observer access" : ""}</p></div>
           <TimeControls state={state} />
         </div>
-        <MissionMetrics frame={frame} />
-        {state.detail && <div className="notice notice-error" role="status">
-          <span><i className="status-dot" />{frame ? "Showing the last received snapshot. " : "Mission feed unavailable. "}{state.detail}</span>
-          <button type="button" className="text-button" onClick={telemetry.start}>Reconnect</button>
+        {state.detail && <div className="notice notice-alert" role="status">
+          <span className="notice-content"><span className="notice-icon" aria-hidden="true">!</span><span>{frame ? "Showing the last received snapshot. " : "Mission feed unavailable. "}{state.detail}</span></span>
+          <button type="button" className="notice-action" onClick={telemetry.start}>Reconnect</button>
         </div>}
-        {state.controlError && <p className="notice notice-error" role="alert"><span><i className="status-dot" />{state.controlError}</span></p>}
-        {frame?.message && <p className="notice" role="status"><span><i className="status-dot" />{frame.message}</span></p>}
+        {state.controlError && <p className="notice notice-alert" role="alert"><span className="notice-content"><span className="notice-icon" aria-hidden="true">!</span><span>{state.controlError}</span></span></p>}
+        {frame?.message && (
+          <SemanticNoticeBanner
+            frame={frame}
+            canReplay={canReplay}
+            openFactory={() => showDrawer("factory")}
+            startReplay={() => void telemetry.apply({ action: "start", mode: "REPLAY" })}
+          />
+        )}
         <World active={page === "world"} frame={frame} stream={telemetry} graphics={graphics} setGraphics={setGraphics} attempt={attempt}
           retryGraphics={retryGraphics} openFactory={() => showDrawer("factory")} />
-        <Dashboard active={page === "dashboard"} frame={frame} showDiagnostics={() => showDrawer("diagnostics")} />
+        <Dashboard active={page === "dashboard"} frame={frame} showDiagnostics={() => showDrawer("diagnostics")} openFactory={() => showDrawer("factory")} />
       </main>
       {drawer === "factory" && <FactoryDrawer frame={frame} close={() => showDrawer(null)} />}
       {drawer === "diagnostics" && <DiagnosticsDrawer frame={frame} operator={state.operator} connection={state.connection} socketDetail={state.detail}
