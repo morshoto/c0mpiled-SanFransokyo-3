@@ -12,7 +12,7 @@ const operations: Record<string, string> = {
   "/api/artifacts": "GET",
   "/api/stream": "GET",
 };
-const searchCrawler = /\b(?:Googlebot|GoogleOther|bingbot|BingPreview|DuckDuckBot|Applebot|Baiduspider|YandexBot|Slurp|Sogou|PetalBot|SeznamBot)\b/i;
+const searchCrawler = /\b(?:Googlebot|GoogleOther|bingbot|BingPreview|DuckDuckBot|Applebot|Baiduspider|YandexBot|Slurp|Sogou|PetalBot|SeznamBot|OAI-SearchBot|Claude-SearchBot|PerplexityBot)\b/i;
 const privateHeaders = {
   "Cache-Control": "no-store",
   "X-Content-Type-Options": "nosniff",

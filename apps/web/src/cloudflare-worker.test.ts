@@ -38,8 +38,14 @@ describe("Cloudflare web entrypoint", () => {
     expect(page.headers.get("Referrer-Policy")).toBe("no-referrer");
     const robots = await worker.fetch(new Request(origin + "/robots.txt"), env);
     expect(await robots.text()).toBe("User-agent: *\nDisallow: /\n");
-    const crawler = new Request(review + "/", { headers: { "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1)" } });
-    expect((await worker.fetch(crawler, env)).status).toBe(403);
+  });
+
+  it.each(["Googlebot", "OAI-SearchBot", "Claude-SearchBot", "PerplexityBot"])("rejects %s before serving the app or forwarding API requests", async (bot) => {
+    const { env, captured } = setup();
+    const headers = { "User-Agent": `Mozilla/5.0 (compatible; ${bot}/1.0)` };
+    expect((await worker.fetch(new Request(review + "/", { headers }), env)).status).toBe(403);
+    expect((await worker.fetch(new Request(review + "/api/bootstrap", { headers }), env)).status).toBe(403);
+    expect(captured()).toBeUndefined();
   });
 
   it("relays same-origin controls using the private binding and strips browser credentials", async () => {
