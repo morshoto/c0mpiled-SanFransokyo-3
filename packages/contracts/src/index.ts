@@ -3,6 +3,8 @@ import { z } from "zod";
 export const ROBOTS = ["GRID", "THERMAL", "CARGO", "INSPECTOR"] as const;
 export const ROLES = ["PLANNER", "REVIEWER", ...ROBOTS] as const;
 export type RobotRole = (typeof ROBOTS)[number];
+/** Rovers that hop across the regolith on thrusters instead of driving on roads. */
+export const HOPPERS: ReadonlySet<RobotRole> = new Set<RobotRole>(["INSPECTOR"]);
 export type Role = (typeof ROLES)[number];
 export const MODES = ["LIVE AI", "RULES", "REPLAY"] as const;
 export type Mode = (typeof MODES)[number];

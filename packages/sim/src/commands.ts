@@ -7,7 +7,7 @@ import {
   ROVER_STATIONS, ROVER_TOOL_WATTS, SWITCHBOARD_ID, THERMAL_RESUME_K, WAREHOUSE_ID,
 } from "./scenario";
 import { canTransferHabitatLoad, primaryCoolingFlow } from "./physics";
-import { cellKey, distance, findPath, reservedRoadCells, roadIsClosed, sameCell } from "./roads";
+import { canHop, cellKey, distance, findPath, reservedRoadCells, roadIsClosed, sameCell } from "./roads";
 import { changeResource, facility, inventory, nowSeconds, updateCash } from "./state";
 import type { RegisteredPlan, RoverRuntime, RoverTask, WorldState } from "./state";
 
@@ -186,7 +186,7 @@ export function acceptCommand(world: WorldState, command: EngineCommand): Comman
 
   const rover = world.rovers[command.role];
   if (rover.task || (rover.nextCell && !world.roleStations)) return record(rejected("Rover is already under assignment"));
-  const staticRoute = findPath(world, rover.nextCell ?? rover.cell, target, new Set());
+  const staticRoute = findPath(world, rover.nextCell ?? rover.cell, target, new Set(), false, canHop(command.role));
   if (!staticRoute) return record(rejected("No passable road reaches the target"));
   const workTicks = Math.ceil(WORK_SECONDS[command.op] / TICK_SECONDS);
   const minimumJoules = (staticRoute.length + (rover.nextCell ? 1 - rover.distanceOnEdgeMeters / CELL_METERS : 0)) * DRIVE_EDGE_JOULES
@@ -330,7 +330,7 @@ function returnToStation(world: WorldState, rover: RoverRuntime): boolean {
   const plan = world.authority;
   if (plan?.plan.steps.some((step) => step.role === rover.role && !plan.completed.includes(step.id))) return false;
   if (rover.batteryJoules < DRIVE_EDGE_JOULES) return false;
-  const path = findPath(world, rover.cell, station, reservedRoadCells(world, rover.role), true);
+  const path = findPath(world, rover.cell, station, reservedRoadCells(world, rover.role), true, canHop(rover.role));
   if (!path?.length) return false;
   rover.state = "returning to station";
   rover.nextCell = path[0];
@@ -402,8 +402,8 @@ function advanceRover(world: WorldState, rover: RoverRuntime, events: WorldEvent
   if (adjacent) return beginWork(world, rover, task, events);
 
   const blocked = reservedRoadCells(world, rover.role);
-  if (!task.path.length || blocked.has(cellKey(task.path[0])) || roadIsClosed(world, task.path[0])) {
-    const path = findPath(world, rover.cell, target, blocked);
+  if (!task.path.length || blocked.has(cellKey(task.path[0])) || (!canHop(rover.role) && roadIsClosed(world, task.path[0]))) {
+    const path = findPath(world, rover.cell, target, blocked, false, canHop(rover.role));
     if (!path?.length) {
       rover.state = "waiting for route";
       idleRover(rover);

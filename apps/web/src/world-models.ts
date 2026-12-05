@@ -1,5 +1,6 @@
 import * as THREE from "three/webgpu";
 import type { Cell, FacilityKind, RobotRole } from "../../../packages/contracts/src/index.ts";
+import { HOPPERS } from "../../../packages/contracts/src/index.ts";
 
 type BoxSize = [width: number, height: number, depth: number];
 type XYZ = [x: number, y: number, z: number];
@@ -107,6 +108,7 @@ export class LunarModels {
   private cube = this.rememberGeometry(new THREE.BoxGeometry());
   private cylinder = this.rememberGeometry(new THREE.CylinderGeometry(0.5, 0.5, 1, 12));
   private plane = this.rememberGeometry(new THREE.PlaneGeometry());
+  private cone = this.rememberGeometry(new THREE.ConeGeometry(0.5, 1, 10));
   private dome = this.rememberGeometry(new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2));
   private dish = this.rememberGeometry(new THREE.LatheGeometry([
     new THREE.Vector2(0, 0), new THREE.Vector2(0.2, 0.024), new THREE.Vector2(0.42, 0.088),
@@ -123,6 +125,7 @@ export class LunarModels {
   private blueCell = this.standard("#456c9e");
   private blueCellLight = this.standard("#5b83ad");
   private foot = this.standard("#484a4c");
+  private flame = this.basic("#ffd27a", 0.85);
   private shadow = this.makeShadow();
 
   rememberGeometry<T extends THREE.BufferGeometry>(geometry: T): T {
@@ -302,7 +305,8 @@ export class LunarModels {
     return group;
   }
 
-  rover(role: RobotRole) {
+  rover(role: RobotRole): { group: THREE.Group; payload: THREE.Mesh; hull?: THREE.Group; flame?: THREE.Mesh } {
+    if (HOPPERS.has(role)) return this.hopper(role);
     const group = new THREE.Group();
     this.contact(group, 1.04, 1.06);
     const paint = this.standard(roverColor[role]);
@@ -320,6 +324,46 @@ export class LunarModels {
     const payload = this.box(group, this.gold, [0.36, 0.23, 0.28], [0, 0.54, -0.15]);
     payload.visible = false;
     return { group, payload };
+  }
+
+  /** Thruster hopper: a squat lander body on three legs that leaps from cell to cell. */
+  hopper(role: RobotRole) {
+    const group = new THREE.Group();
+    this.contact(group, 0.92, 0.94);
+    const hull = new THREE.Group();
+    group.add(hull);
+    const paint = this.standard(roverColor[role]);
+    for (let leg = 0; leg < 3; leg++) {
+      const angle = (leg / 3) * Math.PI * 2 + Math.PI / 6;
+      const strut = this.place(hull, this.cylinder, this.steel, [0.045, 0.34, 0.045], [Math.sin(angle) * 0.25, 0.17, Math.cos(angle) * 0.25]);
+      strut.rotation.set(Math.cos(angle) * 0.5, 0, -Math.sin(angle) * 0.5);
+      this.place(hull, this.cylinder, this.dark, [0.13, 0.03, 0.13], [Math.sin(angle) * 0.33, 0.02, Math.cos(angle) * 0.33]);
+    }
+    this.place(hull, this.cylinder, this.dark, [0.5, 0.12, 0.5], [0, 0.3, 0]);
+    this.place(hull, this.cylinder, paint, [0.46, 0.16, 0.46], [0, 0.42, 0]);
+    this.place(hull, this.dome, this.white, [0.17, 0.13, 0.17], [0, 0.5, 0]);
+    this.place(hull, this.cylinder, this.dark, [0.13, 0.08, 0.13], [0, 0.21, 0]);
+    for (const x of [-0.27, 0.27]) this.box(hull, this.steel, [0.08, 0.08, 0.14], [x, 0.4, 0]);
+    this.place(hull, this.cylinder, paint, [0.03, 0.22, 0.03], [0.1, 0.6, -0.12]);
+    this.box(hull, this.teal, [0.08, 0.04, 0.02], [0.1, 0.72, -0.12]);
+    const flame = this.place(hull, this.cone, this.flame, [0.12, 0.26, 0.12], [0, 0.04, 0]);
+    flame.rotation.x = Math.PI;
+    flame.visible = false;
+    const payload = this.box(hull, this.gold, [0.26, 0.16, 0.2], [0, 0.6, 0.12]);
+    payload.visible = false;
+    return { group, payload, hull, flame };
+  }
+
+  /** Palm-sized service bot that the Thermal rover releases during repairs. */
+  minibot(role: RobotRole) {
+    const group = new THREE.Group();
+    const paint = this.standard(roverColor[role]);
+    this.box(group, this.dark, [0.24, 0.06, 0.28], [0, 0.06, 0]);
+    this.box(group, this.white, [0.21, 0.08, 0.23], [0, 0.13, 0]);
+    this.box(group, paint, [0.22, 0.025, 0.08], [0, 0.18, -0.04]);
+    this.box(group, this.teal, [0.12, 0.03, 0.02], [0, 0.15, 0.12]);
+    group.traverse((object) => { object.raycast = () => {}; });
+    return group;
   }
 
   stripe(parent: THREE.Object3D, material: THREE.MeshBasicMaterial, width: number, from: THREE.Vector3, to: THREE.Vector3) {

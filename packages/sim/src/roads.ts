@@ -1,5 +1,5 @@
 import type { Cell, RobotRole } from "../../contracts/src/index";
-import { ROBOTS } from "../../contracts/src/index";
+import { HOPPERS, ROBOTS } from "../../contracts/src/index";
 import { GRID_SIZE } from "./scenario";
 import type { WorldState } from "./state";
 
@@ -49,9 +49,20 @@ function tracePath(node: SearchNode): Cell[] {
   return reverse.reverse();
 }
 
-export function findPath(world: WorldState, origin: Cell, target: Cell, reserved: ReadonlySet<number>, exactTarget = false): Cell[] | null {
-  const allowed = new Set(world.roads.map(cellKey));
-  for (const closed of world.closedRoads) allowed.delete(cellKey(closed));
+export function canHop(role: RobotRole): boolean {
+  return HOPPERS.has(role);
+}
+
+function hopCells(world: WorldState): Set<number> {
+  const cells = new Set<number>();
+  for (let z = 0; z < GRID_SIZE; z++) for (let x = 0; x < GRID_SIZE; x++) cells.add(z * GRID_SIZE + x);
+  for (const facility of world.facilities) cells.delete(cellKey(facility));
+  return cells;
+}
+
+export function findPath(world: WorldState, origin: Cell, target: Cell, reserved: ReadonlySet<number>, exactTarget = false, hop = false): Cell[] | null {
+  const allowed = hop ? hopCells(world) : new Set(world.roads.map(cellKey));
+  if (!hop) for (const closed of world.closedRoads) allowed.delete(cellKey(closed));
   for (const key of reserved) allowed.delete(key);
 
   const destinations = exactTarget ? [target] : directions.map(({ x, z }) => ({ x: target.x + x, z: target.z + z }));

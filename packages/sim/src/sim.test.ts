@@ -8,7 +8,7 @@ import {
 import type { WorldState } from "./index";
 import { BATTERIES, BATTERY_CHARGE_EFFICIENCY, BATTERY_DISCHARGE_EFFICIENCY, MAINS_LIMIT_WATTS } from "./scenario";
 import { stepPhysics } from "./physics";
-import { cellKey, distance } from "./roads";
+import { canHop, cellKey, distance, findPath } from "./roads";
 import { facility } from "./state";
 
 const approvedHash = "a".repeat(64);
@@ -316,3 +316,21 @@ describe("local command execution", () => {
     }
   });
 });
+
+describe("hopper rovers", () => {
+  it("lets only the Inspector hop off-road, around facilities and over closed roads", () => {
+    const world = createWorld(DEFAULT_SEED, "hopper-test", true);
+    expect(ROBOTS.filter(canHop)).toEqual(["INSPECTOR"]);
+    const inspector = world.rovers.INSPECTOR;
+    const pump = facility(world, PUMP_ID);
+    const driven = findPath(world, inspector.cell, pump, new Set())!;
+    const hopped = findPath(world, inspector.cell, pump, new Set(), false, true)!;
+    expect(hopped.length).toBeLessThanOrEqual(driven.length);
+    const facilities = new Set(world.facilities.map(cellKey));
+    expect(hopped.some((cell) => facilities.has(cellKey(cell)))).toBe(false);
+    world.closedRoads = world.roads.filter((cell) => cellKey(cell) !== cellKey(inspector.cell));
+    expect(findPath(world, inspector.cell, pump, new Set())).toBeNull();
+    expect(findPath(world, inspector.cell, pump, new Set(), false, true)?.length).toBe(hopped.length);
+  });
+});
+
