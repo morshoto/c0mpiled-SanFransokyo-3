@@ -1,5 +1,5 @@
 import { TICK_SECONDS } from "../../contracts/src/index";
-import type { Cell, FacilityKind, NetworkEdge, RobotRole } from "../../contracts/src/index";
+import type { Cell, FacilityKind, MissionCategory, NetworkEdge, RobotRole } from "../../contracts/src/index";
 
 export const ENGINE_VERSION = "orbit-foundry/sim@1";
 export const GRID_SIZE = 32;
@@ -13,20 +13,21 @@ export const HABITAT_ID = "habitat-1";
 export const SOLAR_IRRADIANCE_W_M2 = 1361;
 export const STEFAN_BOLTZMANN_W_M2_K4 = 5.670374419e-8;
 export const DEMO_HAZARD_MULTIPLIER = 1500;
-export const PART_PRICE_USD = 32;
-export const HOURLY_PRICE_USD = 2;
+export const PART_PRICE_USD = 4_800;
+export const HOURLY_PRICE_USD = 18;
 export const THERMAL_SHUTDOWN_K = 358;
 export const THERMAL_RESUME_K = 341;
 
-// All engineering and economic coefficients below are scenario assumptions.
+// All engineering and economic coefficients below are scenario assumptions
+// calibrated for a mission-critical lunar edge & power outpost.
 export const UNIT_WATTS = 1_000;
 export const MAINS_LIMIT_WATTS = 460_000;
 export const HABITAT_WATTS = 32_000;
 export const RELAY_WATTS = 4_000;
 export const WAREHOUSE_WATTS = 1_000;
-export const OPERATING_USD_PER_HOUR = 8;
-export const OPERATING_USD_PER_KWH = 0.14;
-export const CREDIT_USD_PER_UNSERVED_HOUR = 0.30;
+export const OPERATING_USD_PER_HOUR = 120;
+export const OPERATING_USD_PER_KWH = 0.85;
+export const CREDIT_USD_PER_UNSERVED_HOUR = 12;
 export const ROVER_BATTERY_JOULES = 7_200_000;
 export const ROVER_SPEED_METERS_PER_SECOND = 4;
 export const ROVER_DRIVE_WATTS = 1_800;
@@ -39,15 +40,15 @@ export const FACILITIES = [
   { id: "battery-1", label: "Main Battery", kind: "battery", x: 11, z: 10 },
   { id: BACKUP_BATTERY_ID, label: "Habitat Reserve", kind: "battery", x: 24, z: 22 },
   { id: SWITCHBOARD_ID, label: "Grid Control", kind: "switchboard", x: 12, z: 14 },
-  { id: "compute-1", label: "Compute A", kind: "compute", x: 17, z: 16 },
-  { id: "compute-2", label: "Compute B", kind: "compute", x: 23, z: 16 },
+  { id: "compute-1", label: "Edge Node A", kind: "compute", x: 17, z: 16 },
+  { id: "compute-2", label: "Edge Node B", kind: "compute", x: 23, z: 16 },
   { id: PUMP_ID, label: "Pump A", kind: "pump", x: 16, z: 14 },
   { id: "pump-beta", label: "Pump B", kind: "pump", x: 22, z: 17 },
   { id: "radiator-1", label: "Radiator A", kind: "radiator", x: 18, z: 10 },
   { id: "radiator-2", label: "Radiator B", kind: "radiator", x: 24, z: 14 },
-  { id: WAREHOUSE_ID, label: "Parts Depot", kind: "warehouse", x: 20, z: 18 },
-  { id: "relay-1", label: "Relay West", kind: "relay", x: 10, z: 20 },
-  { id: "relay-2", label: "Relay East", kind: "relay", x: 26, z: 16 },
+  { id: WAREHOUSE_ID, label: "FRU Parts Depot", kind: "warehouse", x: 20, z: 18 },
+  { id: "relay-1", label: "Optical Relay West", kind: "relay", x: 10, z: 20 },
+  { id: "relay-2", label: "Optical Relay East", kind: "relay", x: 26, z: 16 },
   { id: HABITAT_ID, label: "Kepler Habitat", kind: "habitat", x: 25, z: 22 },
 ] as const satisfies readonly ({ id: string; label: string; kind: FacilityKind } & Cell)[];
 
@@ -130,11 +131,26 @@ export function makeRoads(roleStations = false): Cell[] {
 
 export interface CustomerContract {
   id: string;
+  mission: string;
+  category: MissionCategory;
+  earthConstraint: string;
   demandUnits: number;
   startsTick: number;
   endsTick: number;
   servedUnits: number;
 }
+
+const MISSION_PROFILES: readonly { mission: string; category: MissionCategory; earthConstraint: string; baseUnits: number }[] = [
+  { mission: "Shackleton Ice-Mining Fleet", category: "robotics", earthConstraint: "2.6s Earth RTT prevents real-time LiDAR obstacle avoidance", baseUnits: 64 },
+  { mission: "Lunar Descent Hazard Radar", category: "navigation", earthConstraint: "Terminal landing guidance cannot wait for Earth round-trip", baseUnits: 56 },
+  { mission: "Farside Radio Array Correlator", category: "science", earthConstraint: "Raw radio stream exceeds Earth downlink bandwidth by 100×", baseUnits: 48 },
+  { mission: "Artemis Habitat Life-Support AI", category: "life-support", earthConstraint: "Must stay autonomous through Earth-link blackouts", baseUnits: 44 },
+  { mission: "Cis-Lunar Optical Relay Routing", category: "relay", earthConstraint: "Local edge switching and compression for deep-space links", baseUnits: 38 },
+  { mission: "Regolith ISRU Oxygen Plant", category: "isru", earthConstraint: "Closed-loop thermal & chemical control requires <50ms latency", baseUnits: 29 },
+  { mission: "Polar Prospecting Rover Mesh", category: "robotics", earthConstraint: "Multi-rover shadowed-crater navigation without Earth LOS", baseUnits: 23 },
+  { mission: "Orbital Gateway Docking Compute", category: "navigation", earthConstraint: "Proximity telemetry fusion during lunar-orbit handoff", baseUnits: 13 },
+  { mission: "Solar Flare Dosimetry Forecast", category: "science", earthConstraint: "On-site particle burst classification for crew sheltering", baseUnits: 17 },
+];
 
 function randomSeries(seed: number, stream: number): () => number {
   let state = (seed ^ stream) >>> 0;
@@ -148,10 +164,12 @@ function randomSeries(seed: number, stream: number): () => number {
 
 export function makeCustomers(seed: number): CustomerContract[] {
   const sample = randomSeries(seed, 0x731fa936);
-  const sizes = [64, 56, 48, 44, 38, 29, 23, 13, 17];
-  return sizes.map((units, index) => ({
+  return MISSION_PROFILES.map((profile, index) => ({
     id: `contract-${index + 1}`,
-    demandUnits: units + Math.floor(sample() * 7) - 3,
+    mission: profile.mission,
+    category: profile.category,
+    earthConstraint: profile.earthConstraint,
+    demandUnits: profile.baseUnits + Math.floor(sample() * 7) - 3,
     startsTick: index < 7 ? 0 : Math.ceil((100 + index * 16 + 24 * sample()) / TICK_SECONDS),
     endsTick: Math.ceil((600 + index * 110 + 90 * sample()) / TICK_SECONDS),
     servedUnits: 0,

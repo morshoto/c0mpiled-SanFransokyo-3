@@ -9,7 +9,7 @@ import type { WorldState } from "./state";
 
 export { acceptCommand, registerPlan, revokePlan } from "./commands";
 export {
-  BATTERY_MAX_JOULES, ENGINE_VERSION, HABITAT_WATTS, HOURLY_PRICE_USD, PART_PRICE_USD,
+  BATTERY_MAX_JOULES, CREDIT_USD_PER_UNSERVED_HOUR, ENGINE_VERSION, HABITAT_WATTS, HOURLY_PRICE_USD, PART_PRICE_USD,
   PUMP_ID, SWITCHBOARD_ID, THERMAL_RESUME_K, THERMAL_SHUTDOWN_K, WAREHOUSE_ID,
 } from "./scenario";
 export type { WorldState } from "./state";
@@ -47,6 +47,15 @@ export function snapshot(world: WorldState): WorldSnapshot {
       };
     }),
     metrics: { ...world.metrics },
+    contracts: world.customers.map(({ id, mission, category, earthConstraint, demandUnits, servedUnits, startsTick, endsTick }) => ({
+      id,
+      mission,
+      category,
+      earthConstraint,
+      demandUnits,
+      servedUnits,
+      active: startsTick <= world.tick && endsTick > world.tick,
+    })),
     incident: world.incident ? { ...world.incident, observations: [...world.incident.observations], contractIds: [...world.incident.contractIds] } : null,
     queuedIncidents: world.queue.length,
     resourceVersions: { ...world.resourceVersions },

@@ -43,7 +43,7 @@ export const roleDuty: Record<Role, string> = {
 };
 
 export const facilityKind: Record<FacilityKind, string> = {
-  compute: "Compute hall", solar: "Solar array", battery: "Battery storage", radiator: "Radiator",
-  pump: "Cooling pump", switchboard: "Power distribution", warehouse: "Parts depot", relay: "Communications relay",
+  compute: "Edge compute node", solar: "Solar array", battery: "Battery storage", radiator: "Radiator",
+  pump: "Cooling pump", switchboard: "Power distribution", warehouse: "FRU parts depot", relay: "Optical & RF relay",
   habitat: "Protected habitat",
 };

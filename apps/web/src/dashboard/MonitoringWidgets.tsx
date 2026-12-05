@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { TICK_SECONDS } from "../../../../packages/contracts/src/index.ts";
-import type { Frame, TraceEntry } from "../../../../packages/contracts/src/index.ts";
+import type { Frame, MissionContract, TraceEntry } from "../../../../packages/contracts/src/index.ts";
 import { celsius, elapsed, facilityKind, integer, kw, one, pct, roleDuty, roleName, temperature, titleCase } from "../format.ts";
 import {
   BATTERY_LOW_KWH,
@@ -707,6 +707,82 @@ export function LogsExplorerWidget({
       ) : (
         <p className="empty-copy">{entries.length ? "No log entries match your filter." : "Activity logs will stream here as the simulation runs."}</p>
       )}
+    </section>
+  );
+}
+
+const missionCategoryLabel: Record<MissionContract["category"], string> = {
+  robotics: "Robotics",
+  navigation: "Navigation",
+  science: "Science",
+  "life-support": "Life support",
+  relay: "Optical relay",
+  isru: "ISRU plant",
+};
+
+export function MissionWorkloadsWidget({ contracts }: { contracts: MissionContract[] }) {
+  const activeContracts = contracts.filter((contract) => contract.active);
+  const impactedCount = activeContracts.filter((contract) => contract.servedUnits + 0.01 < contract.demandUnits).length;
+
+  return (
+    <section className="panel cm-table-panel" aria-labelledby="cm-missions-heading">
+      <div className="cm-table-header">
+        <div>
+          <h3 id="cm-missions-heading">Lunar edge workloads</h3>
+          <span className="cm-table-sub">
+            {activeContracts.length} active missions · {impactedCount > 0 ? `${impactedCount} throttled or unserved` : "all meeting lunar edge SLA"}
+          </span>
+        </div>
+        <span className="technical">2.6s Earth RTT · local edge required</span>
+      </div>
+
+      <div className="cm-table-wrap">
+        <table className="cm-table">
+          <thead>
+            <tr>
+              <th>Status</th>
+              <th>Mission &amp; Earth-link constraint</th>
+              <th>Domain</th>
+              <th>Served / Demand</th>
+              <th>Fulfillment</th>
+            </tr>
+          </thead>
+          <tbody>
+            {activeContracts.length ? activeContracts.map((contract) => {
+              const ratio = contract.demandUnits > 0 ? contract.servedUnits / contract.demandUnits : 1;
+              const tone = fulfillmentTone(ratio);
+              const label = ratio >= 0.99 ? "Served" : ratio > 0 ? "Degraded" : "Interrupted";
+              return (
+                <tr key={contract.id} className={tone === "alert" ? "is-abnormal" : undefined}>
+                  <td>
+                    <span className={`cm-state-text tone-${tone}`}>
+                      <i className="status-dot" />
+                      {label}
+                    </span>
+                  </td>
+                  <td>
+                    <div className="cm-res-name">
+                      <strong>{contract.mission}</strong>
+                      <small>{contract.earthConstraint}</small>
+                    </div>
+                  </td>
+                  <td className="cm-muted-cell">{missionCategoryLabel[contract.category]}</td>
+                  <td className="cm-mono-cell">
+                    {one(contract.servedUnits)} / {integer(contract.demandUnits)} u
+                  </td>
+                  <td className={`cm-mono-cell ${tone === "alert" ? "text-alert" : tone === "warn" ? "text-warn" : ""}`}>
+                    {pct(ratio)}
+                  </td>
+                </tr>
+              );
+            }) : (
+              <tr>
+                <td colSpan={5} className="cm-empty-cell">No active lunar edge missions in this snapshot.</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }

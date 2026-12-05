@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Bootstrap, Frame, StreamTicket } from "../../packages/contracts/src/index.ts";
+import { PART_PRICE_USD } from "../../packages/sim/src/scenario.ts";
 
 test("two viewers share a city, deterministic recovery and verified replay", async ({ browser, request }) => {
   test.setTimeout(185_000);
@@ -41,7 +42,7 @@ test("two viewers share a city, deterministic recovery and verified replay", asy
   expect(current.plan.approval.planHash).toBe(current.plan.hash);
   expect(current.plan.approval.reviewer).not.toBe(current.plan.author);
   expect(new Set(current.plan.plan.steps.map((step: { role: string }) => step.role)).size).toBeGreaterThanOrEqual(3);
-  expect(current.world.metrics.partsCost).toBe(32);
+  expect(current.world.metrics.partsCost).toBe(PART_PRICE_USD);
   expect(current.comparison.revenueDeltaUsd).toBeGreaterThan(0);
   expect(recording.actions.length).toBeGreaterThan(6);
   expect(recording.roleStations).toBe(true);

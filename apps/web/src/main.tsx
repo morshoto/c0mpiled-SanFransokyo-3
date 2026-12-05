@@ -65,7 +65,7 @@ function Masthead({
       <div className="masthead-inner">
         <div className="wordmark">
           <span className="brand-symbol" aria-hidden="true"><i /><b /></span>
-          <div><strong>ORBIT<span> FOUNDRY</span></strong><small>Lunar infrastructure</small></div>
+          <div><strong>ORBIT<span> FOUNDRY</span></strong><small>Lunar edge &amp; power outpost</small></div>
         </div>
         <div className="primary-tabs" role="tablist" aria-label="Operations workspaces">
           <button
@@ -306,7 +306,7 @@ function App() {
               <div>
                 <h1>Operations dashboard</h1>
                 <p>
-                  {frame ? `${modeDescription[frame.mode]} · ${elapsed(frame.world.simTime)}` : "Awaiting the mission feed"}
+                  {frame ? `${modeDescription[frame.mode]} · Earth link 2.6s RTT · ${elapsed(frame.world.simTime)}` : "Awaiting the mission feed"}
                   {frame && !state.operator ? " · Observer access" : ""}
                 </p>
               </div>
