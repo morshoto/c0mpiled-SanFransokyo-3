@@ -144,6 +144,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .section-mark::before { position: absolute; content: ""; left: 8px; top: 8px; width: 10px; height: 10px; border: 1px solid currentColor; transform: rotate(45deg); }
 .section-mark::after { position: absolute; content: ""; width: 4px; height: 4px; background: currentColor; top: 12px; left: 12px; border-radius: 50%; }
 .layer-mark { display: inline-block; width: 7px; height: 7px; border: 1px solid currentColor; transform: rotate(45deg); border-radius: 1px; }
+.layer-mark.all { border-color: var(--accent); background: linear-gradient(135deg, var(--accent) 50%, #6fc9e7 50%); }
 .layer-mark.power { color: var(--accent); }
 .layer-mark.heat { color: #ee927c; border-radius: 50%; }
 .viewport { position: relative; isolation: isolate; height: clamp(430px, 45vw, 619px); border-block: 1px solid #3c444a; background: #171c22; }
@@ -230,6 +231,8 @@ button { -webkit-tap-highlight-color: transparent; }
 .control-stack button { display: grid; place-items: center; min-width: 35px; min-height: 34px; border: 0; background: transparent; line-height: 1; font-size: 1.12rem; }
 .control-stack button:not(:first-child) { border-top: 1px solid #37434a; }
 .control-stack button:hover { color: var(--accent); background: #30383b; }
+.control-stack button[aria-pressed="true"] { color: var(--accent); background: #26333b; }
+.control-stack button.control-text-btn { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em; }
 .control-stack button:focus-visible { outline-offset: -2px; }
 .fit-icon { width: 15px; height: 15px; display: inline-block; border: 1px solid currentColor; border-radius: 2px; position: relative; }
 .fit-icon::before { position: absolute; content: ""; inset: 3px; border: 1px solid currentColor; }
